@@ -119,7 +119,7 @@ def _add_dashboard_picture(
         doc.add_picture(str(path), width=Inches(6.4))
         last = doc.paragraphs[-1]
         last.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        doc.add_paragraph("Figura generada desde los resultados calculados del Modelo ABC por Ordenes de Trabajo.")
+        doc.add_paragraph("Figura generada desde los resultados calculados del Modelo ABC por Objetos de Costo.")
     else:
         doc.add_paragraph("No se pudo generar la imagen del dashboard para esta ejecucion.")
 
@@ -136,7 +136,7 @@ def _add_executive_metrics(doc: Document, costs: list[dict], results: list[dict]
     _add_key_value_table(
         doc,
         [
-            ("Costo total OT", _fmt_money(total_cost)),
+            ("Costo total OC", _fmt_money(total_cost)),
             ("Ventas netas", _fmt_money(total_sales)),
             ("Rentabilidad promedio", _fmt_pct(avg_margin)),
             ("Actividad de mayor costo", str(top_activity.get("nombre_actividad") or "Sin datos")),
@@ -152,11 +152,11 @@ def _save(doc: Document, output_dir: Path, filename: str) -> Path:
 
 
 def generate_manual_descriptivo(db_path: str | Path, output_dir: str | Path = REPORTS_DIR) -> Path:
-    doc = _setup_document("Manual descriptivo", "Sistema de Costos ABC por Ordenes de Trabajo - Frenosa")
+    doc = _setup_document("Manual descriptivo", "Sistema de Costos Basado en Actividades por Objetos de Costo")
     doc.add_heading("Objetivo", level=1)
     doc.add_paragraph(
         "El aplicativo permite importar un Excel maestro, validar su estructura, cargar datos a SQLite, "
-        "ejecutar el Modelo ABC por Ordenes de Trabajo y generar reportes, dashboard y documentos academicos."
+        "ejecutar el Modelo ABC por Objetos de Costo y generar reportes, dashboard y documentos academicos."
     )
     doc.add_heading("Arquitectura funcional", level=1)
     _add_key_value_table(
@@ -164,14 +164,14 @@ def generate_manual_descriptivo(db_path: str | Path, output_dir: str | Path = RE
         [
             ("Entrada", "Excel maestro compatible con las hojas obligatorias definidas en AGENTS.md."),
             ("Base de datos", "SQLite local con tablas de datos importados y resultados generados."),
-            ("Modelo disponible", "Modelo ABC por Ordenes de Trabajo: Proceso 1 EC -> AC, Proceso 2 AC-OT (Produccion) y Proceso 2 AC-OT (Soporte)."),
+            ("Modelo disponible", "Modelo ABC por Objetos de Costo: Proceso 1 EC -> AC, Proceso 2 AC-OC (Produccion) y Proceso 2 AC-OC (Soporte)."),
             ("Modelos bloqueados", "Modelos 2 y 3 quedan visibles, pero no ejecutables por datos faltantes."),
             ("Salidas", "Reportes Excel, documentos Word, dashboard y pruebas funcionales."),
         ],
     )
     doc.add_heading("Salidas generadas", level=1)
     doc.add_paragraph(
-        "Los reportes Excel incluyen hojas de resumen, formulas, datos detallados y graficos para revisar costos por OT, "
+        "Los reportes Excel incluyen hojas de resumen, formulas, datos detallados y graficos para revisar costos por OC, "
         "estructura de costos, actividades relevantes y rentabilidad. Los documentos Word resumen la metodologia, "
         "los hallazgos principales y las propuestas de mejora sustentadas en los calculos."
     )
@@ -187,8 +187,8 @@ def generate_manual_usuario(db_path: str | Path, output_dir: str | Path = REPORT
         "Validar e importar los datos a SQLite local: cada mes se importa y se calcula.",
         "Elegir el tipo de analisis (mensual, bimestral, trimestral, cuatrimestral, semestral o anual, segun los meses "
         "consecutivos cargados) y el periodo.",
-        "Seleccionar Modelo 1 - Modelo ABC por Ordenes de Trabajo y ejecutar el calculo.",
-        "Revisar Proceso 1, Proceso 2 AC-OT (Produccion), Proceso 2 AC-OT (Soporte), hoja de costos, estado de resultados, dashboard y evolucion.",
+        "Seleccionar Modelo 1 - Modelo ABC por Objetos de Costo y ejecutar el calculo.",
+        "Revisar Proceso 1, Proceso 2 AC-OC (Produccion), Proceso 2 AC-OC (Soporte), hoja de costos, estado de resultados, dashboard y evolucion.",
         "Simular: clic en una celda con lapiz, nuevo valor, 'Ejecutar nuevos calculos'; 'Reestablecer valores iniciales' descarta los cambios.",
         "Generar reportes Excel y documentos Word.",
     ]
@@ -197,14 +197,14 @@ def generate_manual_usuario(db_path: str | Path, output_dir: str | Path = REPORT
     doc.add_heading("Varios meses y simulacion", level=1)
     for item in [
         "Con varios meses, las pestañas muestran el consolidado del periodo: importes sumados; costo unitario y rentabilidad "
-        "sobre los totales; las OT de cada mes se agrupan por producto. 'Ver calculos' muestra la fila mes por mes.",
+        "sobre los totales; las OC de cada mes se agrupan por producto. 'Ver calculos' muestra la fila mes por mes.",
         "La simulacion permite cambiar datos importados (precios, cantidades, salarios, horas, importes), los costos de cada "
-        "actividad, los pesos AC-OT, la cantidad producida, el CMD/CSD y las ventas de cada OT, y comparar con los valores iniciales.",
-        "El CMD de cada OT sale del kardex de materiales directos (hoja Compras, promedio ponderado).",
+        "actividad, los pesos AC-OC, la cantidad producida, el CMD/CSD y las ventas de cada OC, y comparar con los valores iniciales.",
+        "El CMD de cada OC sale del kardex de materiales directos (hoja Compras, promedio ponderado).",
     ]:
         doc.add_paragraph(item, style="List Bullet")
     doc.add_heading("Modelos de costeo", level=1)
-    doc.add_paragraph("Modelo 1 esta disponible cuando el Excel contiene actividades, inductores EC-AC y AC-OT.")
+    doc.add_paragraph("Modelo 1 esta disponible cuando el Excel contiene actividades, inductores EC-AC y AC-OC.")
     doc.add_paragraph("Modelo 2 y Modelo 3 se muestran como opciones teoricas bloqueadas por ausencia de datos.")
     doc.add_heading("Lectura del dashboard", level=1)
     for item in [
@@ -273,17 +273,17 @@ def generate_informe_mejoras(
         )
     if low_margin:
         doc.add_paragraph(
-            f"El objeto de costo (OT) con menor rentabilidad operativa es {etiqueta_objeto_costo(low_margin)}, "
+            f"El objeto de costo (OC) con menor margen bruto porcentual es {etiqueta_objeto_costo(low_margin)}, "
             f"con {low_margin.get('rentabilidad_operativa', 0) * 100:,.2f}%."
         )
-    _add_small_table(doc, "Hoja de costos OT", costs, limit=6)
-    _add_small_table(doc, "Estado de resultados OT", results, limit=6)
+    _add_small_table(doc, "Hoja de costos OC", costs, limit=6)
+    _add_small_table(doc, "Estado de resultados OC", results, limit=6)
     doc.add_heading("Propuestas", level=1)
     for item in [
         "Revisar actividades con mayor consumo de MOD y otros recursos indirectos.",
         "Analizar mantenimiento de equipos asociados a actividades de alto costo.",
-        "Mejorar la precision de inductores EC-AC y AC-OT para decisiones comerciales.",
-        "Evaluar precios y mezcla de las OT (objetos de costo) con menor margen operativo.",
+        "Mejorar la precision de inductores EC-AC y AC-OC para decisiones comerciales.",
+        "Evaluar precios y mezcla de las OC (objetos de costo) con menor margen bruto.",
         "Separar actividades que agregan valor y actividades de soporte para focalizar mejoras.",
     ]:
         doc.add_paragraph(item, style="List Bullet")
@@ -294,17 +294,17 @@ def generate_analisis_funcional(db_path: str | Path, output_dir: str | Path = RE
     doc = _setup_document("Analisis funcional y diseno del sistema", "Monografia 01 GE605U")
     doc.add_heading("Alcance", level=1)
     doc.add_paragraph(
-        "Sistema informatico desktop offline para costos basados en actividades por ordenes de trabajo, "
+        "Sistema informatico desktop offline para costos basados en actividades por objetos de costo, "
         "con importacion Excel, SQLite, calculos ABC, reportes, dashboard, documentos y pruebas."
     )
     doc.add_heading("Modulos", level=1)
     for module in [
         "Pantalla inicial e importacion Excel.",
         "Modelos de costeo con disponibilidad validada.",
-        "Maestros: empresa, periodo, OT (objetos de costo), recursos, actividades e inductores.",
+        "Maestros: empresa, periodo, OC (objetos de costo), recursos, actividades e inductores.",
         "Proceso 1: EC -> AC.",
-        "Proceso 2 AC-OT (Produccion).",
-        "Proceso 2 AC-OT (Soporte).",
+        "Proceso 2 AC-OC (Produccion).",
+        "Proceso 2 AC-OC (Soporte).",
         "Hoja de costos, estado de resultados y rentabilidad.",
         "Dashboard, reportes Excel, documentos Word y pruebas.",
         "Carga de varios meses y analisis mensual, bimestral, trimestral, cuatrimestral, semestral o anual.",
@@ -316,7 +316,7 @@ def generate_analisis_funcional(db_path: str | Path, output_dir: str | Path = RE
         doc,
         [
             ("Datos importados", "Tablas espejo del Excel maestro con batch_id."),
-            ("Calculos generados", "Tablas por proceso: MOD, EC-AC, soporte, AC-OT, hoja de costos y estado de resultados."),
+            ("Calculos generados", "Tablas por proceso: MOD, EC-AC, soporte, AC-OC, hoja de costos y estado de resultados."),
             ("Trazabilidad", "source_trace, import_batches, import_errors y calculation_runs."),
         ],
     )
@@ -331,7 +331,7 @@ def generate_analisis_funcional(db_path: str | Path, output_dir: str | Path = RE
     for case in [
         "Importar Excel maestro.",
         "Validar modelos disponibles.",
-        "Ejecutar Modelo ABC por Ordenes de Trabajo.",
+        "Ejecutar Modelo ABC por Objetos de Costo.",
         "Consultar hoja de costos y dashboard.",
         "Exportar reportes y documentos.",
         "Ejecutar pruebas funcionales.",

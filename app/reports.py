@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Iterable
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.chart import BarChart, PieChart, Reference
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -20,6 +21,9 @@ BOLD_FONT = Font(bold=True)
 
 
 def _write_rows(ws, rows: list[dict], title: str) -> None:
+    if rows and 'margen_operativo' in rows[0]:
+        from .costing_views import estado_publico
+        rows = estado_publico(rows)
     ws.append([title])
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max(1, len(rows[0]) if rows else 4))
     ws["A1"].fill = TITLE_FILL
@@ -43,8 +47,8 @@ def _write_rows(ws, rows: list[dict], title: str) -> None:
 
 
 def _format_numeric_columns(ws) -> None:
-    percent_names = {"porcentaje", "peso", "rentabilidad", "margen"}
-    currency_names = {"costo", "cmd", "csd", "ventas", "importe", "salario", "total", "materia", "conversion", "soporte"}
+    percent_names = {"porcentaje", "peso", "rentabilidad", "_pct"}
+    currency_names = {"costo", "cmd", "csd", "ventas", "importe", "salario", "total", "materia", "conversion", "soporte", "margen"}
     headers = [cell.value for cell in ws[2]] if ws.max_row >= 2 else []
     for col_idx, header in enumerate(headers, start=1):
         header_text = str(header or "").lower()
@@ -127,7 +131,7 @@ def _summary_interpretation(label: str, value: object) -> str:
     if "mayor costo" in label_lower:
         return "Elemento prioritario para revision de eficiencia y uso de inductores."
     if "menor rentabilidad" in label_lower:
-        return "Objeto de costo (OT) que requiere analisis comercial y operativo."
+        return "Objeto de costo (OC) que requiere analisis comercial y operativo."
     if "total" in label_lower:
         return "Valor acumulado de la ejecucion del modelo ABC."
     return "Indicador de control para lectura academica del reporte."
@@ -170,6 +174,7 @@ def _etiqueta(row: dict, label_field: str) -> str:
 
 
 def _header_index(ws, header: str) -> int | None:
+    header={'margen_operativo':'margen_bruto','rentabilidad_operativa':'margen_bruto_pct'}.get(header,header)
     if ws.max_row < 2:
         return None
     headers = [cell.value for cell in ws[2]]
@@ -256,7 +261,7 @@ def generate_proceso_1_report(db_path: str | Path, output_dir: str | Path = REPO
                     SELECT run_id, actividad_id, codigo_actividad, nombre_actividad,
                            ts_total, te, fd, tiempo_real_minutos,
                            porcentaje_calculado, porcentaje_usado, total_mod_soles,
-                           costo_mod_ac AS costo_pd_ac, formula, fuente, observacion
+                           costo_mod_ac AS costo_pd_ac, base_calculada_soles, ajuste_simulacion_soles, formula, fuente, observacion
                     FROM mod_actividad
                     WHERE run_id = ?
                     """,
@@ -323,19 +328,20 @@ def generate_proceso_2_report(db_path: str | Path, output_dir: str | Path = REPO
                     conn,
                     """
                     SELECT d.run_id, d.actividad_id, d.codigo_actividad, d.nombre_actividad,
-                           d.ot_id, ot.codigo_ot, d.objeto_costo_id, d.codigo_producto, d.peso_ac_ot,
+                           d.ot_id, COALESCE(h.codigo_ot, ot.codigo_ot, d.ot_id) AS codigo_ot, d.objeto_costo_id, d.codigo_producto, d.peso_ac_ot,
                            d.costo_conversion_ac, d.costo_conversion_ot,
                            p.costo_produccion_ot, d.formula, d.fuente, d.observacion
                     FROM produccion_ot_detalle d
                     JOIN produccion_ot p
                       ON p.run_id = d.run_id AND p.ot_id = d.ot_id
                     LEFT JOIN ordenes_trabajo ot ON ot.ot_id = d.ot_id
+                    LEFT JOIN hoja_costos_ot h ON h.run_id = d.run_id AND h.ot_id = d.ot_id
                     WHERE d.run_id = ?
                     ORDER BY d.ot_id, d.actividad_id
                     """,
                     (run_id,),
                 ),
-                "Proceso 2 AC-OT (Produccion)",
+                "Proceso 2 AC-OC (Produccion)",
             ),
             (
                 "Proceso_2_Soporte",
@@ -343,39 +349,40 @@ def generate_proceso_2_report(db_path: str | Path, output_dir: str | Path = REPO
                     conn,
                     """
                     SELECT d.run_id, d.actividad_id, d.codigo_actividad, d.nombre_actividad,
-                           d.ot_id, ot.codigo_ot, d.objeto_costo_id, d.codigo_producto, d.peso_ac_ot,
+                           d.ot_id, COALESCE(h.codigo_ot, ot.codigo_ot, d.ot_id) AS codigo_ot, d.objeto_costo_id, d.codigo_producto, d.peso_ac_ot,
                            d.costo_soporte_ac, d.costo_soporte_ot AS costo_soporte_ot_detalle,
                            s.costo_soporte_ot, d.formula, d.fuente, d.observacion
                     FROM soporte_ot_detalle d
                     JOIN soporte_ot s
                       ON s.run_id = d.run_id AND s.ot_id = d.ot_id
                     LEFT JOIN ordenes_trabajo ot ON ot.ot_id = d.ot_id
+                    LEFT JOIN hoja_costos_ot h ON h.run_id = d.run_id AND h.ot_id = d.ot_id
                     WHERE d.run_id = ?
                     ORDER BY d.ot_id, d.actividad_id
                     """,
                     (run_id,),
                 ),
-                "Proceso 2 AC-OT (Soporte)",
+                "Proceso 2 AC-OC (Soporte)",
             ),
         ]:
             ws = wb.create_sheet(sheet)
             _write_rows(ws, rows, title)
             if sheet == "Proceso_2_Produccion":
                 produccion_rows = rows
-                _add_bar_chart(ws, "codigo_ot", "costo_conversion_ot", "Detalle costo produccion AC -> OT", "Q3")
+                _add_bar_chart(ws, "codigo_ot", "costo_conversion_ot", "Detalle costo produccion AC -> OC", "Q3")
             if sheet == "Proceso_2_Soporte":
                 soporte_rows = rows
-                _add_bar_chart(ws, "codigo_ot", "costo_soporte_ot_detalle", "Detalle costo soporte AC -> OT", "Q3")
+                _add_bar_chart(ws, "codigo_ot", "costo_soporte_ot_detalle", "Detalle costo soporte AC -> OC", "Q3")
         _add_formula_sheet(
             wb,
             [
-                ("Produccion AC -> OT", "costo_produccion_OT = SUM(costo_conversion_AC * peso_AC_OT_produccion)"),
-                ("Soporte AC -> OT", "costo_soporte_OT = SUM(costo_soporte_AC * peso_AC_OT_soporte)"),
+                ("Produccion AC -> OC", "costo_produccion_OT = SUM(costo_conversion_AC * peso_AC_OT_produccion)"),
+                ("Soporte AC -> OC", "costo_soporte_OT = SUM(costo_soporte_AC * peso_AC_OT_soporte)"),
             ],
         )
         _add_summary_sheet(
             wb,
-            "Resumen ejecutivo - Proceso 2 AC -> OT",
+            "Resumen ejecutivo - Proceso 2 AC -> OC",
             [
                 ("Costo produccion asignado", _sum(produccion_rows, "costo_conversion_ot")),
                 ("Costo soporte asignado", _sum(soporte_rows, "costo_soporte_ot_detalle")),
@@ -397,13 +404,13 @@ def generate_cost_sheet_report(
         ws = wb.active
         ws.title = "Hoja_Costos_OT"
         rows = rows_override if rows_override is not None else _table(conn, "hoja_costos_ot", run_id)
-        _write_rows(ws, rows, "Hoja de costos por OT")
-        _add_bar_chart(ws, "codigo_ot", "costo_total_ot", "Costo total por OT", "V3")
+        _write_rows(ws, rows, "Hoja de costos por OC")
+        _add_bar_chart(ws, "codigo_ot", "costo_total_ot", "Costo total por OC", "V3")
         _add_stacked_bar_chart(
             ws,
             "codigo_ot",
             ["cmd_ot", "costo_produccion_ot", "costo_soporte_ot", "csd_ot"],
-            "Estructura del costo por OT",
+            "Estructura del costo por OC",
             "V20",
         )
         _add_formula_sheet(
@@ -412,10 +419,10 @@ def generate_cost_sheet_report(
         )
         _add_summary_sheet(
             wb,
-            "Resumen ejecutivo - Hoja de costos OT",
+            "Resumen ejecutivo - Hoja de costos OC",
             [
-                ("Costo total OT", _sum(rows, "costo_total_ot")),
-                ("Mayor costo por OT", _max_label(rows, "costo_total_ot", "codigo_ot")),
+                ("Costo total OC", _sum(rows, "costo_total_ot")),
+                ("Mayor costo por OC", _max_label(rows, "costo_total_ot", "codigo_ot")),
                 ("Costo unitario promedio", _sum(rows, "costo_unitario_ot") / len(rows) if rows else 0),
                 ("Total soporte asignado", _sum(rows, "costo_soporte_ot")),
             ],
@@ -435,15 +442,15 @@ def generate_estado_resultados_report(
         ws.title = "Estado_Resultados"
         rows = rows_override if rows_override is not None else _table(conn, "estado_resultados_ot", run_id)
         rows = con_codigo_ot(rows, codigos_ot(conn))
-        _write_rows(ws, rows, "Estado de resultados por OT")
-        _add_bar_chart(ws, "codigo_ot", "margen_operativo", "Margen operativo por OT", "P3")
-        _add_bar_chart(ws, "codigo_ot", "rentabilidad_operativa", "Rentabilidad operativa por OT", "P20", y_axis="Ratio")
+        _write_rows(ws, rows, "Estado de resultados por OC")
+        _add_bar_chart(ws, "codigo_ot", "margen_operativo", "Margen bruto por OC", "P3")
+        _add_bar_chart(ws, "codigo_ot", "rentabilidad_operativa", "Margen bruto porcentual por OC", "P20", y_axis="Ratio")
         _add_formula_sheet(
             wb,
             [
                 (
                     "Estado de resultados",
-                    "ventas - materia_prima_directa - costos_conversion = margen_bruto; margen_bruto - soporte = margen_operativo",
+                    "margen_bruto = ventas - materia_prima_directa - costos_conversion - CSD - soporte",
                 )
             ],
         )
@@ -452,9 +459,9 @@ def generate_estado_resultados_report(
             "Resumen ejecutivo - Estado de resultados",
             [
                 ("Ventas netas totales", _sum(rows, "ventas_netas_soles")),
-                ("Margen operativo total", _sum(rows, "margen_operativo")),
+                ("Margen bruto total", _sum(rows, "margen_operativo")),
                 ("Menor rentabilidad", _min_label(rows, "rentabilidad_operativa", "codigo_ot")),
-                ("Mayor margen operativo", _max_label(rows, "margen_operativo", "codigo_ot")),
+                ("Mayor margen bruto", _max_label(rows, "margen_operativo", "codigo_ot")),
             ],
         )
         return _save_workbook(wb, Path(output_dir) / "Reporte_Estado_Resultados.xlsx")
@@ -496,7 +503,7 @@ def generate_dashboard_report(
         _write_rows(ws, rows, f"Dashboard - {sheet}")
     _add_dashboard_charts(wb)
     summary_items = [
-        ("Costo total OT", _sum(dashboard_rows.get("Hoja_Costos", []), "costo_total_ot")),
+        ("Costo total OC", _sum(dashboard_rows.get("Hoja_Costos", []), "costo_total_ot")),
         ("Ventas netas totales", _sum(dashboard_rows.get("Estado_Resultados", []), "ventas_netas_soles")),
         ("Actividad de mayor costo", _max_label(dashboard_rows.get("Costos_Actividad", []), "costo_total_ac", "nombre_actividad")),
         ("Menor rentabilidad", _min_label(dashboard_rows.get("Estado_Resultados", []), "rentabilidad_operativa", "codigo_ot")),
@@ -516,9 +523,9 @@ def _add_dashboard_charts(wb: Workbook) -> None:
                 label_col = headers.index("codigo_ot") + 1
                 value_col = headers.index("costo_total_ot") + 1
                 chart = BarChart()
-                chart.title = "Costo total por OT"
+                chart.title = "Costo total por OC"
                 chart.y_axis.title = "Soles"
-                chart.x_axis.title = "Orden de trabajo"
+                chart.x_axis.title = "Objeto de costo"
                 data = Reference(ws, min_col=value_col, min_row=2, max_row=ws.max_row)
                 labels = Reference(ws, min_col=label_col, min_row=3, max_row=ws.max_row)
                 chart.add_data(data, titles_from_data=True)
@@ -530,7 +537,7 @@ def _add_dashboard_charts(wb: Workbook) -> None:
             ws,
             "codigo_ot",
             ["cmd_ot", "costo_produccion_ot", "costo_soporte_ot", "csd_ot"],
-            "Estructura de costo por OT",
+            "Estructura de costo por OC",
             "V20",
         )
     if "Costos_Actividad" in wb.sheetnames:
@@ -551,7 +558,7 @@ def _add_dashboard_charts(wb: Workbook) -> None:
                 pass
     if "Estado_Resultados" in wb.sheetnames:
         ws = wb["Estado_Resultados"]
-        _add_bar_chart(ws, "codigo_ot", "rentabilidad_operativa", "Rentabilidad operativa por OT", "P3", y_axis="Ratio")
+        _add_bar_chart(ws, "codigo_ot", "rentabilidad_operativa", "Margen bruto porcentual por OC", "P3", y_axis="Ratio")
 
 
 def generate_all_reports(
@@ -559,7 +566,7 @@ def generate_all_reports(
     output_dir: str | Path = REPORTS_DIR,
     dashboard_payload_override: dict | None = None,
 ) -> list[Path]:
-    return [
+    paths = [
         generate_proceso_1_report(db_path, output_dir),
         generate_proceso_2_report(db_path, output_dir),
         generate_cost_sheet_report(
@@ -575,6 +582,26 @@ def generate_all_reports(
         generate_dashboard_report(db_path, output_dir, dashboard_payload_override),
         generate_kardex_report(db_path, output_dir),
     ]
+    from .costing_views import matrices
+    with db_session(db_path) as conn:
+        vistas=matrices(conn)
+    for path,claves in [(paths[0],['p1_pesos','p1']),(paths[1],['p2_pesos','p2','p2_totales']),
+                       (paths[2],['hoja_unitaria','hoja_matriz']),(paths[3],['estado_matriz'])]:
+        # Las matrices complementan el detalle, las formulas y los graficos existentes.
+        wb=load_workbook(path)
+        for indice,k in enumerate(claves):
+            ws=wb.create_sheet(k,index=indice)
+            _write_rows(ws,vistas[k],{'p1':'Reparto EC-AC','p1_pesos':'Inductores EC-AC',
+                                    'p2_totales':'Totales asignados y CIF por objeto','p2':'Reparto AC-OC','p2_pesos':'Inductores AC-OC',
+                                    'hoja_unitaria':'Estructura del costo unitario por objeto',
+                                    'hoja_matriz':'Hoja de costos por objeto','estado_matriz':'Estado de resultados: margen bruto'}[k])
+            for n,fila in enumerate(vistas[k],3):
+                for col,(campo,valor) in enumerate(fila.items(),1):
+                    if not isinstance(valor,(int,float)):continue
+                    porcentaje=(k.endswith('_pesos') and campo not in ('Costo S/',)) or (k=='estado_matriz' and fila.get('Concepto')=='Margen bruto %')
+                    ws.cell(n,col).number_format='0.00%' if porcentaje else '#,##0.00'
+        _save_workbook(wb,path)
+    return paths
 
 
 # ---------------------------------------------------------------------------
@@ -730,10 +757,10 @@ def _write_kardex_item(ws, item, periodo_texto: str, cmd: dict | None = None) ->
         ws.cell(k0 + 2, 5, f"=G{total_row}")
         ws.cell(k0 + 2, 6, f"=IFERROR(G{k0 + 2}/E{k0 + 2},0)")
         ws.cell(k0 + 2, 7, f"=I{total_row}")
-        ws.cell(k0 + 3, 4, "CMD de la OT (calculado por el sistema)").font = KX_NORMAL
+        ws.cell(k0 + 3, 4, "CMD de la OC (calculado por el sistema)").font = KX_NORMAL
         ws.cell(k0 + 3, 5, cmd["cmd_cantidad"]).font = KX_INPUT
-        ws.cell(k0 + 3, 6, cmd["costo_unitario"]).font = KX_INPUT
-        ws.cell(k0 + 3, 7, f"=E{k0 + 3}*F{k0 + 3}")
+        ws.cell(k0 + 3, 6, f"=IFERROR(G{k0 + 3}/E{k0 + 3},0)")
+        ws.cell(k0 + 3, 7, cmd["cmd_soles"]).font = KX_INPUT
         ws.cell(k0 + 4, 4, "Diferencia").font = KX_BOLD
         ws.cell(k0 + 4, 5, f"=ROUND(E{k0 + 2}-E{k0 + 3},2)")
         ws.cell(k0 + 4, 7, f"=ROUND(G{k0 + 2}-G{k0 + 3},2)")
@@ -749,9 +776,9 @@ def _write_kardex_item(ws, item, periodo_texto: str, cmd: dict | None = None) ->
     notas = [
         "Azul = dato de la hoja Compras (o CMD calculado en la conciliación); negro = fórmula.",
         "Cto Unit de compra = (cantidad × precio con IGV / (1 + IGV) + flete) / cantidad.",
-        "Salidas a las OT y devoluciones de consumo se valorizan al costo promedio vigente (Cto Unit del saldo anterior).",
+        "Salidas a las OC y devoluciones de consumo se valorizan al costo promedio vigente (Cto Unit del saldo anterior).",
         "Devolución a proveedor: ingreso negativo al costo unitario de la compra devuelta.",
-        "Las salidas del kardex a cada OT son su costo de material directo (CMD): la hoja de costos toma el CMD de aquí.",
+        "Las salidas del kardex a cada OC son su costo de material directo (CMD): la hoja de costos toma el CMD de aquí.",
     ]
     for i, texto in enumerate(notas, start=nota + 1):
         ws.cell(i, 1, texto).font = KX_NORMAL
@@ -767,46 +794,69 @@ def _write_kardex_item(ws, item, periodo_texto: str, cmd: dict | None = None) ->
 
 
 def generate_kardex_report(db_path: str | Path, output_dir: str | Path = REPORTS_DIR) -> Path:
-    """Reporte_Kardex_Promedio.xlsx: un kardex por item de la hoja Compras + resumen."""
-    from .kardex_compras import conciliacion_cmd, kardex_desde_base
+    """Kardex del periodo calculado: detalle por mes y material, resumen del rango completo."""
+    from .kardex_compras import conciliacion_cmd, conciliacion_desde_filas, kardex_desde_base, valorizar
 
     with db_session(db_path) as conn:
-        items = kardex_desde_base(conn)
-        conciliacion = {c["material_id"]: c for c in conciliacion_cmd(conn, items)}
-        for c in conciliacion.values():
-            c["costo_unitario"] = c["cmd_soles"] / c["cmd_cantidad"] if c["cmd_cantidad"] else 0
-        periodos = {row["periodo_id"]: row["periodo"] for row in conn.execute("SELECT periodo_id, periodo FROM periodo")}
+        run_id = latest_run_id(conn)
+        contexto = conn.execute("SELECT titulo, resultados_json FROM calculation_context WHERE run_id = ?", (run_id,)).fetchone()
+        detalles = []
+        if contexto:
+            for mes in json.loads(contexto["resultados_json"]):
+                tablas = mes["tablas"]
+                items = valorizar(tablas.get("compras", []))
+                codigos = {o["ot_id"]: o.get("codigo_ot") for o in tablas.get("ordenes_trabajo", [])}
+                filas_cmd = [{**c, "codigo_ot": codigos.get(c["ot_id"], c["ot_id"])} for c in tablas.get("cmd_ot", [])]
+                conciliacion = {c["material_id"]: c for c in conciliacion_desde_filas(items, filas_cmd)}
+                periodo = (tablas.get("periodo") or [{}])[0].get("periodo") or f"{mes['anio']}-{mes['mes']:02d}"
+                detalles.extend((periodo, f"{mes['anio']}-{mes['mes']:02d}_", item, conciliacion.get(item.item_codigo)) for item in items)
+            titulo_periodo = contexto["titulo"]
+        else:
+            items = kardex_desde_base(conn)
+            conciliacion = {c["material_id"]: c for c in conciliacion_cmd(conn, items)}
+            periodos = {r["periodo_id"]: r["periodo"] for r in conn.execute("SELECT periodo_id, periodo FROM periodo")}
+            detalles = [(periodos.get(item.periodo_id, item.periodo_id), "", item, conciliacion.get(item.item_codigo)) for item in items]
+            titulo_periodo = ", ".join(dict.fromkeys(p for p, _, _, _ in detalles))
     wb = Workbook()
     resumen = wb.active
     resumen.title = "Resumen"
     resumen["A1"] = "KARDEX DE MATERIALES DIRECTOS POR PROMEDIO PONDERADO — RESUMEN"
     resumen["A1"].font = KX_TITLE
-    if not items:
+    resumen["A2"] = f"Periodo calculado: {titulo_periodo}"
+    if not detalles:
         resumen["A3"] = "No hay datos en la hoja Compras del Excel maestro."
         return _save_workbook(wb, Path(output_dir) / "Reporte_Kardex_Promedio.xlsx")
     headers = ["Código", "Descripción", "Unidad", "Saldo inicial cant.", "Saldo inicial S/", "Compras cant.", "Compras S/",
-               "Salidas a OT cant.", "Salidas a OT S/", "Saldo final cant.", "Cto Unit final S/", "Saldo final S/", "Comprobación S/",
-               "OT", "CMD S/", "Diferencia vs CMD S/"]
+               "Salidas a OC cant.", "Salidas a OC S/", "Saldo final cant.", "Cto Unit final S/", "Saldo final S/", "Comprobación S/",
+               "OC", "CMD S/", "Diferencia vs CMD S/"]
     for col, titulo in enumerate(headers, start=1):
         c = resumen.cell(3, col, titulo)
         c.font, c.fill, c.alignment = KX_BOLD, KX_GROUP_FILL, KX_CENTER
     usados: set[str] = {"Resumen"}
-    fila = 4
-    for item in items:
-        nombre = _kardex_sheet_name(item.item_codigo, usados)
+    grupos = {}
+    for periodo, prefijo, item, cmd in detalles:
+        nombre = _kardex_sheet_name(prefijo + item.item_codigo, usados)
         ws = wb.create_sheet(nombre)
-        cmd = conciliacion.get(item.item_codigo)
-        pos = _write_kardex_item(ws, item, periodos.get(item.periodo_id, item.periodo_id), cmd)
-        f, t, l, c0 = pos["first"], pos["total"], pos["last"], pos["comprobacion"]
-        k = pos["conciliacion"]
-        valores = [item.item_codigo, item.item_descripcion, item.unidad,
-                   "=" + _kx_ref(nombre, f"J{f}"), "=" + _kx_ref(nombre, f"L{f}"),
-                   "=" + _kx_ref(nombre, f"D{t}"), "=" + _kx_ref(nombre, f"F{t}"),
-                   "=" + _kx_ref(nombre, f"G{t}"), "=" + _kx_ref(nombre, f"I{t}"),
-                   "=" + _kx_ref(nombre, f"J{l}"), "=" + _kx_ref(nombre, f"K{l}"), "=" + _kx_ref(nombre, f"L{l}"),
-                   "=" + _kx_ref(nombre, f"F{c0 + 4}")]
-        if k:
-            valores += [cmd["codigo_ot"], "=" + _kx_ref(nombre, f"G{k + 1}"), "=" + _kx_ref(nombre, f"G{k + 2}")]
+        if cmd:
+            cmd["costo_unitario"] = cmd["cmd_soles"] / cmd["cmd_cantidad"] if cmd["cmd_cantidad"] else 0
+        pos = _write_kardex_item(ws, item, periodo, cmd)
+        grupos.setdefault(item.item_codigo, []).append((item, nombre, pos, cmd))
+    fila = 4
+    for material, registros in grupos.items():
+        item, primero, p0, _ = registros[0]
+        _, ultimo, p1, _ = registros[-1]
+
+        def sumar_col(columna, posicion):
+            return "=" + "+".join(_kx_ref(n, f"{columna}{p[posicion]}") for _, n, p, _ in registros)
+        valores = [material, item.item_descripcion, item.unidad,
+                   "=" + _kx_ref(primero, f"J{p0['first']}"), "=" + _kx_ref(primero, f"L{p0['first']}"),
+                   sumar_col("D", "total"), sumar_col("F", "total"),
+                   sumar_col("G", "total"), sumar_col("I", "total"),
+                   "=" + _kx_ref(ultimo, f"J{p1['last']}"), "=" + _kx_ref(ultimo, f"K{p1['last']}"),
+                   "=" + _kx_ref(ultimo, f"L{p1['last']}"), f"=E{fila}+G{fila}-I{fila}"]
+        codigos = list(dict.fromkeys(c["codigo_ot"] for _, _, _, c in registros if c))
+        refs_cmd = [_kx_ref(n, f"G{p['conciliacion'] + 1}") for _, n, p, c in registros if c]
+        valores += [", ".join(codigos), "=" + "+".join(refs_cmd) if refs_cmd else 0, f"=I{fila}-O{fila}"]
         for col, valor in enumerate(valores, start=1):
             c = resumen.cell(fila, col, valor)
             c.font = KX_LINK if str(valor).startswith("=") else KX_NORMAL
@@ -819,8 +869,8 @@ def generate_kardex_report(db_path: str | Path, output_dir: str | Path = REPORTS
         c = resumen.cell(fila, col, f"=SUM({letra}4:{letra}{fila - 1})")
         c.font, c.number_format, c.fill = KX_BOLD, KX_NUM, KX_YELLOW
     resumen.cell(fila + 2, 1, "Comprobación S/ = saldo inicial + compras − consumos (debe igualar al saldo final del kardex).").font = KX_NORMAL
-    resumen.cell(fila + 3, 1, "Salidas a OT S/ = consumo de material directo; Diferencia vs CMD debe ser 0,00 "
-                 "(el CMD de la hoja de costos sale de las salidas del kardex).").font = KX_NORMAL
+    resumen.cell(fila + 3, 1, "Cada hoja concilia movimientos y CMD del mismo mes. El resumen suma el periodo calculado; "
+                 "un ajuste explicito de CMD por simulacion puede producir una diferencia con el kardex.").font = KX_NORMAL
     resumen.cell(fila + 4, 1, "Fuente: hoja Compras del Excel maestro (datos ficticios del almacén de materias primas).").font = KX_NORMAL
     for col, ancho in zip("ABCDEFGHIJKLMNOP", [12, 30, 8, 14, 14, 12, 14, 14, 14, 14, 14, 14, 15, 16, 14, 14]):
         resumen.column_dimensions[col].width = ancho

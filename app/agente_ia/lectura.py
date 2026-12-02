@@ -80,7 +80,7 @@ class LectorSoloLectura:
         return default if value is None else value
 
     def existe_tabla(self, tabla: str) -> bool:
-        return bool(self.valor("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", (tabla,), 0))
+        return bool(self.valor("SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','view') AND name = ?", (tabla,), 0))
 
     def tabla(self, tabla: str, where: str = "", params: tuple | list = (), order: str = "") -> list[dict]:
         if not self.existe_tabla(tabla):

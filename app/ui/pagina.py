@@ -58,7 +58,7 @@ class PaginaDesplazable(ttk.Frame):
     def __init__(self, parent, min_ancho: int = 1150, min_alto: int = 680, padding: int = 14):
         super().__init__(parent)
         self.min_ancho, self.min_alto = min_ancho, min_alto
-        self.canvas = tk.Canvas(self, highlightthickness=0, bg="#DCDAD5")
+        self.canvas = tk.Canvas(self, highlightthickness=0, bg="#EFF6FF")
         self.v = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.canvas.yview, style="Dashboard.Vertical.TScrollbar")
         self.h = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.canvas.xview, style="Tabla.Horizontal.TScrollbar")
         self.canvas.configure(yscrollcommand=self.v.set, xscrollcommand=self.h.set)
@@ -70,7 +70,7 @@ class PaginaDesplazable(ttk.Frame):
         self.contenido = ttk.Frame(self.canvas, padding=padding)
         self._ventana = self.canvas.create_window((0, 0), window=self.contenido, anchor="nw")
         self.canvas.bind("<Configure>", self._ajustar)
-        self.contenido.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.contenido.bind("<Configure>", lambda _e: self._ajustar_contenido())
         for w in (self, self.canvas, self.contenido):
             w.bind("<Enter>", self._activar, add="+")
         _instalar_rueda(self)
@@ -80,11 +80,14 @@ class PaginaDesplazable(ttk.Frame):
         _PAGINA_ACTIVA = self
 
     def _ajustar(self, evento) -> None:
+        self._ajustar_contenido()
+
+    def _ajustar_contenido(self) -> None:
         alto_necesario = self.contenido.winfo_reqheight()
         self.canvas.itemconfigure(
             self._ventana,
-            width=max(evento.width, self.min_ancho),
-            height=max(evento.height, self.min_alto, alto_necesario),
+            width=max(self.canvas.winfo_width(), self.min_ancho),
+            height=max(self.canvas.winfo_height(), self.min_alto, alto_necesario),
         )
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
 

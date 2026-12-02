@@ -286,6 +286,23 @@ def kardex_desde_base(conn) -> list[KardexItem]:
     return valorizar([dict(zip(columnas, fila)) for fila in cursor.fetchall()])
 
 
+def errores_costeo(conn) -> list[str]:
+    """Movimientos omitidos o sin OT no permiten emitir un costo completo."""
+    items = kardex_desde_base(conn)
+    errores = [f"Kardex {item.item_codigo}: {aviso}" for item in items for aviso in item.avisos]
+    _, destinos_invalidos = salidas_por_ot(items, mapa_ot(conn))
+    errores.extend(destinos_invalidos)
+    errores.extend(f"Kardex {item.item_codigo}: saldo inicial + ingresos - salidas no coincide con el saldo final."
+                   for item in items if not item.cuadra)
+    return errores
+
+
+def validar_para_costeo(conn) -> None:
+    errores = errores_costeo(conn)
+    if errores:
+        raise ValueError("Corrija la hoja Compras antes de calcular:\n" + "\n".join(errores))
+
+
 def filas_para_tabla(item: KardexItem) -> list[dict]:
     """Filas listas para mostrar (pestaña Datos importados y agente)."""
 
@@ -379,16 +396,21 @@ def conciliacion_cmd(conn, items: list[KardexItem] | None = None) -> list[dict]:
     except Exception:
         return []
     columnas = [c[0] for c in cursor.description]
+    return conciliacion_desde_filas(items, [dict(zip(columnas, f)) for f in cursor.fetchall()])
+
+
+def conciliacion_desde_filas(items: list[KardexItem], filas_cmd: list[dict]) -> list[dict]:
+    """Concilia exclusivamente movimientos y CMD del mismo mes (tambien para copias de ejecucion)."""
     cmd = {}
-    for fila in (dict(zip(columnas, f)) for f in cursor.fetchall()):
+    for fila in filas_cmd:
         cmd.setdefault(fila["material_id"], []).append(fila)
     salida = []
     for item in items:
         filas = cmd.get(item.item_codigo)
         if not filas:
             continue
-        cmd_q = sum(_num(f["cantidad"]) for f in filas)
-        cmd_s = sum(_num(f["cmd"]) for f in filas)
+        cmd_q = sum(_num(f.get("cantidad_kg", f.get("cantidad"))) for f in filas)
+        cmd_s = sum(_num(f.get("cmd_soles", f.get("cmd"))) for f in filas)
         salida.append({
             "material_id": item.item_codigo, "material": filas[0]["material"], "ot_id": filas[0]["ot_id"],
             "codigo_ot": ", ".join(str(f.get("codigo_ot") or f["ot_id"]) for f in filas),

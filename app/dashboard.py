@@ -24,6 +24,8 @@ def dashboard_payload(db_path: str | Path) -> dict:
             payload[key] = [dict(row) for row in rows]
         codigos = codigos_ot(conn)
         payload["estado_resultados"] = con_codigo_ot(payload["estado_resultados"], codigos)
+        for r in payload['estado_resultados']:
+            r['margen_bruto'] = r['margen_operativo']
         payload["periodo"] = _periodo_from_run(conn, run_id)
         return payload
 
@@ -76,10 +78,10 @@ def generate_dashboard_image(
     if not costs and not activities and not results:
         return None
 
-    output = Path(output_dir) / "Dashboard_Costos_Frenosa.png"
+    output = Path(output_dir) / "Dashboard_Costos_ABC.png"
     output.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
-    title = "Dashboard de Costos ABC Frenosa"
+    title = "Dashboard de Costos ABC"
     if period_text:
         title = f"{title}\n{period_text}"
     if payload.get("modo_periodo") == "PROYECTADO":
@@ -89,7 +91,7 @@ def generate_dashboard_image(
     if costs:
         labels = [row.get("codigo_ot") or row.get("ot_id") for row in costs]
         ax_cost.bar(labels, [_safe_number(row, "costo_total_ot") for row in costs], color="#2563EB")
-        ax_cost.set_title("Costo total por OT (objeto de costo)")
+        ax_cost.set_title("Costo total por OC (objeto de costo)")
         ax_cost.set_ylabel("Soles")
         ax_cost.tick_params(axis="x", rotation=25)
 
@@ -105,12 +107,12 @@ def generate_dashboard_image(
             values = [_safe_number(row, field) for row in costs]
             ax_mix.bar(x_positions, values, bottom=bottoms, label=label, color=color)
             bottoms = [base + value for base, value in zip(bottoms, values)]
-        ax_mix.set_title("Estructura de costo por OT")
+        ax_mix.set_title("Estructura de costo por OC")
         ax_mix.set_xticks(list(x_positions), labels, rotation=25)
         ax_mix.set_ylabel("Soles")
         ax_mix.legend(fontsize=8)
     else:
-        ax_cost.text(0.5, 0.5, "Sin costos OT", ha="center", va="center")
+        ax_cost.text(0.5, 0.5, "Sin costos OC", ha="center", va="center")
         ax_mix.text(0.5, 0.5, "Sin estructura de costos", ha="center", va="center")
     if activities:
         sorted_activities = sorted(activities, key=lambda row: _safe_number(row, "costo_total_ac"), reverse=True)[:7]
@@ -128,7 +130,7 @@ def generate_dashboard_image(
         values = [_safe_number(row, "rentabilidad_operativa") * 100 for row in results]
         ax_margin.bar(labels, values, color=["#DC2626" if value < 0 else "#0891B2" for value in values])
         ax_margin.axhline(0, color="#334155", linewidth=0.8)
-        ax_margin.set_title("Rentabilidad operativa por OT")
+        ax_margin.set_title("Margen bruto porcentual por OC")
         ax_margin.set_ylabel("%")
         ax_margin.tick_params(axis="x", rotation=25)
     else:

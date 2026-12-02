@@ -6,9 +6,9 @@ Que se puede cambiar (se guarda por mes en ``sim_ajustes`` y se aplica al recalc
 - Datos importados: cualquier valor numerico de las hojas de entrada del mes visible
   (cantidades, precios, salarios, horas, importes, porcentajes...), salvo codigos.
 - Proceso 1 EC-AC: PD (MOD), otros recursos y soporte de cada actividad (valor fijado).
-- Proceso 2 AC-OT: peso de la actividad en la OT (dato de AC_OT_Pesos_*).
-- Hoja de costos: cantidad producida (dato), CMD y CSD de la OT (valor fijado).
-- Estado de resultados: ventas netas de la OT (dato de Ventas).
+- Proceso 2 AC-OC: peso de la actividad en la OC (dato de AC_OT_Pesos_*).
+- Hoja de costos: cantidad producida (dato), CMD y CSD de la OC (valor fijado).
+- Estado de resultados: ventas netas de la OC (dato de Ventas).
 
 En un analisis de varios meses, un valor del periodo se reparte entre los meses en
 proporcion a sus valores actuales (los pesos se aplican igual a todos los meses).
@@ -17,10 +17,12 @@ proporcion a sus valores actuales (los pesos se aplican igual a todos los meses)
 from __future__ import annotations
 
 import tkinter as tk
+import math
 from tkinter import messagebox, ttk
 
 from .. import analisis_periodos as ap
 from ..database import db_session, quote_identifier
+from .etiquetas import etiqueta_campo
 
 TABLAS_NO_EDITABLES = {"periodo", "empresas", "modelos_costeo", "reglas_calculo", "fuentes", "diccionario", "inductores"}
 EDITABLES_CALCULO = {
@@ -31,8 +33,8 @@ EDITABLES_CALCULO = {
     "hoja": {"cantidad_producida": "cantidad_producida", "cmd_ot": "cmd_ot", "csd_ot": "csd_ot"},
     "estado": {"ventas_netas_soles": "ventas_netas_soles"},
 }
-NOMBRE_PESTANA = {"datos": "Datos importados", "proceso1": "Proceso 1 EC-AC", "proceso2_produccion": "Proceso 2 AC-OT (Produccion)",
-                  "proceso2_soporte": "Proceso 2 AC-OT (Soporte)", "hoja": "Hoja de costos OT", "estado": "Estado de resultados"}
+NOMBRE_PESTANA = {"datos": "Datos importados", "proceso1": "Proceso 1 EC-AC", "proceso2_produccion": "Proceso 2 AC-OC (Produccion)",
+                  "proceso2_soporte": "Proceso 2 AC-OC (Soporte)", "hoja": "Hoja de costos OC", "estado": "Estado de resultados"}
 
 
 def _es_numero(valor) -> bool:
@@ -47,7 +49,10 @@ def _a_numero(texto: str) -> float:
         texto = texto.replace(",", "")  # 1,234,567
     elif "," in texto:
         texto = texto.replace(",", ".")  # 1234,56 (coma decimal)
-    return float(texto)
+    numero = float(texto)
+    if not math.isfinite(numero):
+        raise ValueError('Ingrese un numero finito.')
+    return numero
 
 
 class SimulacionMixin:
@@ -139,10 +144,12 @@ class SimulacionMixin:
         if not getattr(self, "calculo_ejecutado", False) or "mensaje" in fila:
             return False
         if clave == "datos":
-            tabla = self.selected_imported_table_name()
+            tabla = fila.get('_tabla', self.selected_imported_table_name())
             if tabla not in ap.TABLAS_IMPORTADAS or tabla in TABLAS_NO_EDITABLES or "_fila" not in fila:
                 return False
             if columna.startswith("_") or columna.endswith("_id") or columna == "batch_id" or columna.startswith("redondear"):
+                return False
+            if '_campos' in fila and columna not in fila['_campos']:
                 return False
             return _es_numero(fila.get(columna))
         return columna in EDITABLES_CALCULO.get(clave, {}) and fila.get(columna) is not None
@@ -159,14 +166,15 @@ class SimulacionMixin:
         descripcion = self._describir_fila(clave, fila)
         ttk.Label(marco, text=f"{NOMBRE_PESTANA.get(clave, clave)} — {descripcion}", font=("Segoe UI", 10, "bold"),
                   wraplength=460).grid(row=0, column=0, columnspan=2, sticky=tk.W)
-        ttk.Label(marco, text=f"Campo: {columna}").grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=(8, 0))
+        nombre_campo=getattr(self,'_tree_headings',{}).get(clave,{}).get(columna,etiqueta_campo(columna))
+        ttk.Label(marco, text=f"Campo: {nombre_campo}").grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=(8, 0))
         ttk.Label(marco, text=f"Valor actual: {self._fmt(actual)}").grid(row=2, column=0, columnspan=2, sticky=tk.W)
         nota = self._nota_edicion(clave, fila, columna)
         if nota:
             ttk.Label(marco, text=nota, foreground="#92400E", wraplength=460, justify=tk.LEFT).grid(
                 row=3, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
         ttk.Label(marco, text="Nuevo valor (punto decimal):").grid(row=4, column=0, sticky=tk.W, pady=(10, 0))
-        inicial = f"{actual:.6f}".rstrip("0").rstrip(".") if _es_numero(actual) else ("" if actual is None else str(actual))
+        inicial = str(actual) if actual is not None else ''
         valor = tk.StringVar(value=inicial)
         entrada = ttk.Entry(marco, textvariable=valor, width=24)
         entrada.grid(row=4, column=1, sticky=tk.W, pady=(10, 0), padx=(6, 0))
@@ -216,8 +224,8 @@ class SimulacionMixin:
     def _describir_fila(self, clave: str, fila: dict) -> str:
         if clave == "datos":
             mes = ap.nombre_mes(*self.mes_visible) if self.mes_visible else ""
-            ident = next((f"{k} {v}" for k, v in fila.items() if k.endswith("_id") and v), f"fila {fila.get('_fila')}")
-            return f"{self.selected_imported_table_name()} | {ident} | {mes}"
+            ident = next((str(fila[k]) for k in ('Material','Elemento','Objeto de costo','descripcion_producto','nombre_actividad') if fila.get(k)), f"fila {fila.get('_fila')}")
+            return f"{self.table_var.get()} | {ident} | {mes}"
         partes = [str(fila.get(k)) for k in ("codigo_actividad", "nombre_actividad", "codigo_ot", "codigo_producto") if fila.get(k)]
         return " | ".join(partes)
 
@@ -232,9 +240,9 @@ class SimulacionMixin:
             notas.append(f"Los pesos de la actividad suman {suma:.4f} (100 % = 1). Si sube uno, baje otro para no "
                          "asignar mas (o menos) del costo de la actividad.")
         if clave == "proceso1":
-            notas.append("Se fija el valor de la actividad; el costo de conversion, el total y su asignacion a las OT se recalculan.")
+            notas.append("Se fija el valor de la actividad; el costo de conversion, el total y su asignacion a las OC se recalculan.")
         if clave == "hoja" and columna in ("cmd_ot", "csd_ot"):
-            notas.append("Se fija el costo de la OT (el kardex no cambia).")
+            notas.append("Se fija el costo de la OC (el kardex no cambia).")
         if clave == "datos" and self.selected_imported_table_name() == "ventas":
             notas.append("Ventas: cantidad × valor de venta unitario = ventas netas (se ajusta el otro valor).")
         return " ".join(notas)
@@ -324,13 +332,15 @@ class SimulacionMixin:
                     self._registrar_dato(mes, tabla, i, "valor_venta_unitario_soles", valor / cantidad, descripcion)
 
     def _cambio_dato_visible(self, fila: dict, columna: str, nuevo: float, descripcion: str) -> None:
-        tabla = self.selected_imported_table_name()
+        tabla = fila.get('_tabla', self.selected_imported_table_name())
+        columna = fila.get('_campos', {}).get(columna, columna)
         mes = self.mes_visible
         indice = int(fila["_fila"]) - 1
+        registro = fila.get('_registro', fila)
         cambios = {columna: nuevo}
         if tabla == "ventas":
-            cantidad = float(fila.get("cantidad_vendida") or 0)
-            unitario = float(fila.get("valor_venta_unitario_soles") or 0)
+            cantidad = float(registro.get("cantidad_vendida") or 0)
+            unitario = float(registro.get("valor_venta_unitario_soles") or 0)
             if columna == "cantidad_vendida":
                 cambios["ventas_netas_soles"] = nuevo * unitario
             elif columna == "valor_venta_unitario_soles":
@@ -343,10 +353,13 @@ class SimulacionMixin:
             self._registrar_dato(mes, tabla, indice, col, valor, descripcion)
         with db_session(self.db_path) as conn:
             for col, valor in cambios.items():
-                conn.execute(f"UPDATE {quote_identifier(tabla)} SET {quote_identifier(col)} = ? WHERE rowid = ?",
-                             (valor, indice + 1))
-        if len(cambios) > 1:
-            self.after(10, self.load_selected_imported_table)
+                if tabla == 'ordenes_trabajo':
+                    conn.execute(f'UPDATE objetos_costo SET {quote_identifier(col)}=? WHERE objeto_costo_id=?',
+                                 (valor,registro['objeto_costo_id']))
+                else:
+                    conn.execute(f"UPDATE {quote_identifier(tabla)} SET {quote_identifier(col)} = ? WHERE rowid = ?",
+                                 (valor, indice + 1))
+        self.after(10, self.load_selected_imported_table)
 
     # ------------------------------------------------------------------ marcas de filas modificadas
     def preparar_marcadores(self) -> None:
@@ -393,7 +406,7 @@ class SimulacionMixin:
         if clave == "datos":
             if "_fila" not in fila or not self.mes_visible:
                 return False
-            return (self.mes_visible, self.selected_imported_table_name(), int(fila["_fila"]) - 1) in m["datos"]
+            return (self.mes_visible, fila.get('_tabla',self.selected_imported_table_name()), int(fila["_fila"]) - 1) in m["datos"]
         if clave == "proceso1":
             return fila.get("actividad_id") in m["actividad"]
         ot = fila.get("ot_id")
@@ -439,8 +452,8 @@ class SimulacionMixin:
     def comparacion(self) -> list[tuple[str, float, float, str]]:
         ini = (self.payload_inicial or {}).get("kpis") or {}
         sim = (self.analisis_payload or {}).get("kpis") or {}
-        filas = [("Ventas netas", "ventas", "S/"), ("Costo total OT", "costo_total", "S/"), ("Margen bruto", "margen_bruto", "S/"),
-                 ("Margen operativo", "margen_operativo", "S/"), ("Rentabilidad operativa", "rentabilidad_global", "%"),
+        filas = [("Ventas netas", "ventas", "S/"), ("Costo total OC", "costo_total", "S/"),
+                 ("Margen bruto", "margen_operativo", "S/"), ("Margen bruto porcentual", "rentabilidad_global", "%"),
                  ("Costo unitario medio", "costo_unitario_medio", "S/u")]
         return [(n, ini.get(k, 0.0), sim.get(k, 0.0), u) for n, k, u in filas]
 
@@ -457,15 +470,15 @@ class SimulacionMixin:
         if not hasattr(self, "sim_banner"):
             return
         n = self.contar_cambios()
-        if not n or not self.calculo_ejecutado:
+        if (not n and not self.cambios_pendientes) or not self.calculo_ejecutado:
             self.sim_banner.pack_forget()
             return
         pendiente = f" | {self.cambios_pendientes} cambio(s) sin calcular: presione 'Ejecutar nuevos cálculos'" if self.cambios_pendientes else ""
         comp = {c[0]: c for c in self.comparacion()}
-        _, mo_i, mo_s, _ = comp["Margen operativo"]
-        _, r_i, r_s, _ = comp["Rentabilidad operativa"]
+        _, mo_i, mo_s, _ = comp["Margen bruto"]
+        _, r_i, r_s, _ = comp["Margen bruto porcentual"]
         self.sim_banner_text.configure(
-            text=f"SIMULACION ({n} cambio(s)) — Margen operativo: S/ {mo_i:,.2f} → S/ {mo_s:,.2f} "
+            text=f"SIMULACION ({n} cambio(s)) — Margen bruto: S/ {mo_i:,.2f} → S/ {mo_s:,.2f} "
                  f"({mo_s - mo_i:+,.2f}) | Rentabilidad: {r_i * 100:,.2f}% → {r_s * 100:,.2f}%{pendiente}"
         )
         if not self.sim_banner.winfo_ismapped():
@@ -492,7 +505,7 @@ class SimulacionMixin:
         ini_ot = {f["codigo_producto"]: f for f in (self.payload_inicial or {}).get("estado", [])}
         for f in (self.analisis_payload or {}).get("estado", []):
             i = ini_ot.get(f["codigo_producto"], {})
-            comp.insert("", tk.END, values=(f"Margen operativo {f['codigo_ot']}", f"{i.get('margen_operativo', 0):,.2f}",
+            comp.insert("", tk.END, values=(f"Margen bruto {f['codigo_ot']}", f"{i.get('margen_operativo', 0):,.2f}",
                                             f"{f['margen_operativo']:,.2f}", f"{f['margen_operativo'] - i.get('margen_operativo', 0):+,.2f}"))
         comp.configure(height=min(14, 6 + len(ini_ot)))
         comp.pack(fill=tk.X, pady=(6, 10))

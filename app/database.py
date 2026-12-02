@@ -106,6 +106,28 @@ def migrate_legacy_imported_table_names(conn: sqlite3.Connection) -> None:
         {"cantidad_vendida": "REAL", "valor_venta_unitario_soles": "REAL"},
     )
     add_missing_columns(conn, "compras", {"flete_soles": "REAL"})
+    add_missing_columns(conn, "objetos_costo", {"tipo_objeto": "TEXT"})
+    add_missing_columns(conn, "objetos_costo", {"codigo_objeto": "TEXT", "cantidad_producida": "REAL", "unidad": "TEXT", "observacion": "TEXT"})
+    old = conn.execute("SELECT type FROM sqlite_master WHERE name = 'ordenes_trabajo'").fetchone()
+    if old and old[0] == 'table':
+        for r in conn.execute('SELECT * FROM ordenes_trabajo').fetchall():
+            conn.execute('UPDATE objetos_costo SET codigo_objeto=?, cantidad_producida=?, unidad=?, observacion=? WHERE objeto_costo_id=?',
+                         (r['codigo_ot'],r['cantidad_producida'],r['unidad'],r['observacion'],r['objeto_costo_id']))
+        conn.execute('DROP TABLE ordenes_trabajo')
+    conn.execute('''CREATE VIEW IF NOT EXISTS ordenes_trabajo AS
+        SELECT objeto_costo_id AS ot_id,empresa_id,periodo_id,modelo_id,objeto_costo_id,
+               COALESCE(codigo_objeto,descripcion_producto) AS codigo_ot,descripcion_producto AS descripcion_ot,
+               cantidad_producida,unidad,fuente,observacion,batch_id FROM objetos_costo''')
+    conn.execute('''CREATE TRIGGER IF NOT EXISTS compat_oc_insert INSTEAD OF INSERT ON ordenes_trabajo BEGIN
+        UPDATE objetos_costo SET codigo_objeto=NEW.codigo_ot,cantidad_producida=NEW.cantidad_producida,
+            unidad=NEW.unidad,observacion=NEW.observacion WHERE objeto_costo_id=NEW.objeto_costo_id;
+        END''')
+    conn.execute('''CREATE TRIGGER IF NOT EXISTS compat_oc_delete INSTEAD OF DELETE ON ordenes_trabajo BEGIN
+        DELETE FROM objetos_costo WHERE objeto_costo_id=OLD.objeto_costo_id; END''')
+    add_missing_columns(conn, "estado_resultados_ot", {"csd_ot": "REAL DEFAULT 0"})
+    for table in ("cmd_ot", "csd_ot", "mod_actividad", "otros_recursos_ac_detalle",
+                  "soporte_mantenimiento_ac", "soporte_control_calidad_ac", "soporte_ingenieria_ac"):
+        add_missing_columns(conn, table, {"base_calculada_soles": "REAL", "ajuste_simulacion_soles": "REAL DEFAULT 0"})
 
 
 def add_missing_columns(conn: sqlite3.Connection, table_name: str, columns: dict[str, str]) -> None:
@@ -181,6 +203,7 @@ def clear_imported_tables(conn: sqlite3.Connection) -> None:
 
 def clear_calculated_tables(conn: sqlite3.Connection) -> None:
     tables = [
+        "calculation_context",
         "kardex_promedio",
         "cmd_ot",
         "csd_ot",

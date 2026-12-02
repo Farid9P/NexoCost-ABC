@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS calculation_runs (
     notes TEXT
 );
 
+-- Copia de los meses utilizados por una ejecucion consolidada. No depende del mes visible.
+CREATE TABLE IF NOT EXISTS calculation_context (
+    run_id INTEGER PRIMARY KEY, titulo TEXT, resultados_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS empresas (
     empresa_id TEXT, nombre_empresa TEXT, pais TEXT, departamento TEXT,
     sector TEXT, ciiu TEXT, actividad_principal TEXT, fuente TEXT,
@@ -294,7 +299,7 @@ CREATE TABLE IF NOT EXISTS hoja_costos_ot (
 CREATE TABLE IF NOT EXISTS estado_resultados_ot (
     run_id INTEGER, ot_id TEXT, objeto_costo_id TEXT, codigo_producto TEXT,
     ventas_netas_soles REAL, materia_prima_directa REAL,
-    costos_conversion REAL, margen_bruto REAL, procesos_soporte REAL,
+    costos_conversion REAL, csd_ot REAL DEFAULT 0, margen_bruto REAL, procesos_soporte REAL,
     margen_operativo REAL, rentabilidad_operativa REAL, formula TEXT,
     fuente TEXT, observacion TEXT
 );

@@ -109,7 +109,8 @@ def validate_workbook(excel_path: str | Path) -> ImportResult:
         return ImportResult(False, issues=[ImportIssue("ERROR", "El importador acepta archivos .xlsx.")])
 
     try:
-        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        from .input_layout import normalizar, hoja_origen
+        wb = normalizar(openpyxl.load_workbook(path, data_only=True))
     except PermissionError:
         return ImportResult(
             False,
@@ -131,6 +132,8 @@ def validate_workbook(excel_path: str | Path) -> ImportResult:
                 )
             ],
         )
+    except (ValueError, KeyError, TypeError) as exc:
+        return ImportResult(False, issues=[ImportIssue('ERROR', f'Datos de entrada invalidos: {exc}')])
     sheet_names = set(wb.sheetnames)
 
     for sheet, headers in SHEET_SPECS.items():
@@ -173,13 +176,14 @@ def validate_workbook(excel_path: str | Path) -> ImportResult:
                     ImportIssue(
                         "ADVERTENCIA" if sheet in OPTIONAL_SHEET_SPECS else "ERROR",
                         f"Columna esperada no encontrada: {expected}",
-                        sheet,
+                        hoja_origen(wb, sheet),
                         1,
                         expected,
                     )
                 )
 
     errors = [issue for issue in issues if issue.severity == "ERROR"]
+    wb.close()
     return ImportResult(ok=not errors, issues=issues)
 
 
@@ -245,7 +249,8 @@ def import_excel_to_sqlite(excel_path: str | Path, db_path: str | Path) -> Impor
 
         clear_imported_tables(conn)
         try:
-            wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+            from .input_layout import normalizar, hoja_origen
+            wb = normalizar(openpyxl.load_workbook(excel_path, data_only=True))
         except PermissionError:
             message = (
                 "No se puede abrir el Excel maestro porque esta bloqueado o sin permiso de lectura. "
@@ -288,7 +293,7 @@ def import_excel_to_sqlite(excel_path: str | Path, db_path: str | Path) -> Impor
                     (
                         batch_id,
                         table,
-                        sheet,
+                        hoja_origen(wb, sheet),
                         index,
                         str(business_key or ""),
                         str(row.get("fuente") or row.get("fuente_cuadro") or ""),
@@ -296,6 +301,7 @@ def import_excel_to_sqlite(excel_path: str | Path, db_path: str | Path) -> Impor
                     ),
                 )
 
+        wb.close()
         _validate_loaded_relations(conn, batch_id)
         _validate_optional_data(conn, batch_id)
         errors = conn.execute(
@@ -319,16 +325,13 @@ def import_excel_to_sqlite(excel_path: str | Path, db_path: str | Path) -> Impor
 
 
 def _validate_optional_data(conn, batch_id: int) -> None:
-    """Revisa el kardex de la hoja Compras (fuente del CMD) y las cantidades de Ventas. Genera advertencias."""
-    from .kardex_compras import kardex_desde_base, mapa_ot, salidas_por_ot
+    """Bloquea un kardex incompleto; las discrepancias de ventas se informan como advertencias."""
+    from .kardex_compras import errores_costeo, kardex_desde_base, mapa_ot, salidas_por_ot
 
     items = kardex_desde_base(conn)
-    for item in items:
-        for aviso in item.avisos:
-            add_import_issue(conn, batch_id, "ADVERTENCIA", f"Kardex {item.item_codigo}: {aviso}", "Compras")
-    acumulado, avisos = salidas_por_ot(items, mapa_ot(conn))
-    for aviso in avisos:
-        add_import_issue(conn, batch_id, "ADVERTENCIA", f"Kardex: {aviso}", "Compras")
+    for error in errores_costeo(conn):
+        add_import_issue(conn, batch_id, "ERROR", error, "Compras")
+    acumulado, _avisos = salidas_por_ot(items, mapa_ot(conn))
     con_cmd = {ot_id for ot_id, _material in acumulado}
     for (ot_id,) in conn.execute("SELECT ot_id FROM ordenes_trabajo").fetchall():
         if ot_id not in con_cmd:

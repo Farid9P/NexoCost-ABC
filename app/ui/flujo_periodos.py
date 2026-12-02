@@ -151,9 +151,12 @@ class FlujoPeriodosMixin:
         lineas = [f"Importados {len(hechos)} de {len(self.archivos_excel)} archivo(s):"]
         lineas += [f"- {h.etiqueta} ({h.periodo_id}) desde {h.archivo}" + (" — reemplazo el mes ya cargado" if h.reemplazado else "")
                     for h in hechos]
+        for h in hechos:
+            lineas += [f"Advertencia en {h.archivo}: {aviso}" for aviso in h.advertencias]
         if errores:
             lineas += ["", "No se importaron:"] + [f"- {n}: {m}" for n, m in errores]
-        (messagebox.showwarning if errores else messagebox.showinfo)("Importacion", "\n".join(lineas[:40]))
+        (messagebox.showwarning if errores or any(h.advertencias for h in hechos) else messagebox.showinfo)(
+            "Importacion", "\n".join(lineas))
         self.is_excel_imported = bool(hechos)
         self.imported_excel_path = self.excel_path.get()
         self.status_text.set(lineas[0])
@@ -265,7 +268,7 @@ class FlujoPeriodosMixin:
             self.reset_model_selector()
             self.hide_model_selection()
             return
-        self.model_statuses = [item for item in evaluate_models(self.db_path) if item.code != "MODELO_3"]
+        self.model_statuses = evaluate_models(self.db_path)
         values = [f"{item.code} | {item.label}: {item.status} - {item.visual_name}" for item in self.model_statuses]
         self.model_combo.configure(values=values, state="readonly")
         self.execute_button.configure(state=tk.NORMAL)

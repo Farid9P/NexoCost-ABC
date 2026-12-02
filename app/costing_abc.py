@@ -454,17 +454,18 @@ def calculate_cost_sheets(conn: sqlite3.Connection, run_id: int) -> int:
             ),
         )
         ventas = safe_float(conn.execute("SELECT SUM(ventas_netas_soles) FROM ventas WHERE ot_id = ?", (ot_id,)).fetchone()[0])
-        margen_bruto = ventas - cmd - costo_prod
-        margen_operativo = margen_bruto - costo_support
+        margen_bruto = ventas - total
+        # Alias interno para lectores antiguos; no representa un resultado operativo.
+        margen_operativo = margen_bruto
         rent = margen_operativo / ventas if ventas else 0.0
         conn.execute(
             """
             INSERT INTO estado_resultados_ot
                 (run_id, ot_id, objeto_costo_id, codigo_producto, ventas_netas_soles,
-                 materia_prima_directa, costos_conversion, margen_bruto,
+                 materia_prima_directa, costos_conversion, csd_ot, margen_bruto,
                  procesos_soporte, margen_operativo, rentabilidad_operativa,
                  formula, fuente, observacion)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
@@ -474,11 +475,12 @@ def calculate_cost_sheets(conn: sqlite3.Connection, run_id: int) -> int:
                 ventas,
                 cmd,
                 costo_prod,
+                csd,
                 margen_bruto,
                 costo_support,
                 margen_operativo,
                 rent,
-                "Ventas netas - materia prima directa - costos de conversion = margen bruto; margen bruto - procesos de soporte = margen operativo",
+                "Margen bruto = ventas netas - costo total de fabricacion (CMD + conversion + soporte + CSD)",
                 "Ventas + hoja de costos OT",
                 "Estado de resultados generado por el sistema.",
             ),
@@ -545,6 +547,61 @@ def generate_dashboard_alerts(conn: sqlite3.Connection, run_id: int) -> int:
 COLUMNAS_AJUSTABLES_AC = ("costo_mod_ac", "costo_otros_recursos_ac", "costo_soporte_ac")
 NOTA_SIMULACION = " Valor ajustado por simulacion del usuario."
 
+DETALLES_AJUSTABLES = {
+    "cmd_ot": "cmd_soles", "csd_ot": "csd_soles", "mod_actividad": "costo_mod_ac",
+    "otros_recursos_ac_detalle": "costo_recurso_ac",
+    "soporte_mantenimiento_ac": "costo_mantenimiento_ac",
+    "soporte_control_calidad_ac": "costo_control_calidad_ac",
+    "soporte_ingenieria_ac": "costo_ingenieria_ac",
+}
+
+
+def registrar_bases_calculadas(conn, tablas) -> None:
+    for tabla in tablas:
+        campo = DETALLES_AJUSTABLES[tabla]
+        conn.execute(f"UPDATE {tabla} SET base_calculada_soles = {campo}, ajuste_simulacion_soles = 0")
+
+
+def _ajustar_detalle(conn, tabla, run_id, grupo, clave, nuevo, metadatos) -> None:
+    """Distribuye el ajuste sobre filas calculadas, conservando su base y sus datos fuente."""
+    from .database import table_columns
+
+    campo = DETALLES_AJUSTABLES[tabla]
+    filas = conn.execute(
+        f"SELECT rowid, {campo}, base_calculada_soles FROM {tabla} WHERE run_id = ? AND {grupo} = ?",
+        (run_id, clave),
+    ).fetchall()
+    if not filas:
+        datos = {"run_id": run_id, grupo: clave, **metadatos, campo: 0.0,
+                 "base_calculada_soles": 0.0, "ajuste_simulacion_soles": 0.0,
+                 "formula": "Base sin costo asignado; ajuste explicito de simulacion",
+                 "fuente": "Simulacion del usuario (sin modificar datos importados)",
+                 "observacion": "Fila de simulacion; no representa un dato publicado."}
+        datos = {k: v for k, v in datos.items() if k in table_columns(conn, tabla)}
+        conn.execute(f"INSERT INTO {tabla} ({', '.join(datos)}) VALUES ({', '.join('?' for _ in datos)})",
+                     list(datos.values()))
+        filas = conn.execute(
+            f"SELECT rowid, {campo}, base_calculada_soles FROM {tabla} WHERE run_id = ? AND {grupo} = ?",
+            (run_id, clave),
+        ).fetchall()
+    actual = sum(safe_float(f[1]) for f in filas)
+    asignado = 0.0
+    for i, fila in enumerate(filas):
+        if i == len(filas) - 1:
+            valor = nuevo - asignado
+        elif actual:
+            valor = nuevo * safe_float(fila[1]) / actual
+        else:
+            valor = nuevo / len(filas)
+        asignado += valor
+        base = safe_float(fila[2]) if fila[2] is not None else safe_float(fila[1])
+        conn.execute(
+            f"UPDATE {tabla} SET {campo} = ?, base_calculada_soles = ?, ajuste_simulacion_soles = ?, "
+            "formula = ?, observacion = COALESCE(observacion, '') || ? WHERE rowid = ?",
+            (valor, base, valor - base, f"{campo} = base_calculada_soles + ajuste_simulacion_soles",
+             NOTA_SIMULACION, fila[0]),
+        )
+
 
 def apply_direct_cost_overrides(conn: sqlite3.Connection, run_id: int, ajustes: list[dict]) -> None:
     """Simulacion: fija el CMD o el CSD total de una OT (se reparte en proporcion a sus filas)."""
@@ -552,31 +609,35 @@ def apply_direct_cost_overrides(conn: sqlite3.Connection, run_id: int, ajustes: 
         tabla = aj.get("tabla")
         if tabla not in ("cmd_ot", "csd_ot"):
             continue
-        campo = "cmd_soles" if tabla == "cmd_ot" else "csd_soles"
-        filas = conn.execute(f"SELECT rowid, {campo} FROM {tabla} WHERE run_id = ? AND ot_id = ?", (run_id, aj["clave"])).fetchall()
-        nuevo = safe_float(aj.get("valor"))
-        actual = sum(safe_float(f[1]) for f in filas)
-        if not filas:
-            continue
-        for i, fila in enumerate(filas):
-            valor = nuevo * safe_float(fila[1]) / actual if actual else (nuevo if i == 0 else 0.0)
-            conn.execute(
-                f"UPDATE {tabla} SET {campo} = ?, observacion = COALESCE(observacion, '') || ? WHERE rowid = ?",
-                (valor, NOTA_SIMULACION, fila[0]),
-            )
+        _ajustar_detalle(conn, tabla, run_id, "ot_id", aj["clave"], safe_float(aj.get("valor")), {})
 
 
 def apply_activity_overrides(conn: sqlite3.Connection, run_id: int, ajustes: list[dict]) -> None:
-    """Simulacion: fija PD (MOD), otros recursos o soporte de una actividad y recalcula sus totales."""
+    """Actualiza el detalle y reconstruye sus resumenes; las bases importadas se conservan."""
+    afectadas = set()
     for aj in ajustes:
         if aj.get("tabla") != "actividad_total" or aj.get("columna") not in COLUMNAS_AJUSTABLES_AC:
             continue
         actividad_id, columna, valor = aj["clave"], aj["columna"], safe_float(aj.get("valor"))
-        conn.execute(
-            f"UPDATE actividad_total SET {columna} = ?, observacion = COALESCE(observacion, '') || ? "
-            "WHERE run_id = ? AND actividad_id = ?",
-            (valor, NOTA_SIMULACION, run_id, actividad_id),
-        )
+        actividad = conn.execute("SELECT * FROM actividades WHERE actividad_id = ?", (actividad_id,)).fetchone()
+        if actividad is None:
+            raise ValueError(f"Actividad de simulacion inexistente: {actividad_id}")
+        metadatos = {k: actividad[k] for k in ("codigo_actividad", "nombre_actividad")}
+        afectadas.add(actividad_id)
+        if columna == "costo_mod_ac":
+            _ajustar_detalle(conn, "mod_actividad", run_id, "actividad_id", actividad_id, valor, metadatos)
+        elif columna == "costo_otros_recursos_ac":
+            _ajustar_detalle(conn, "otros_recursos_ac_detalle", run_id, "actividad_id", actividad_id, valor,
+                             {**metadatos, "elemento_costo_id": "SIMULACION",
+                              "nombre_recurso": "Ajuste de simulacion sin recurso base"})
+            conn.execute("DELETE FROM otros_recursos_actividad WHERE run_id = ? AND actividad_id = ?", (run_id, actividad_id))
+            conn.execute(
+                """INSERT INTO otros_recursos_actividad
+                   (run_id, actividad_id, codigo_actividad, nombre_actividad, costo_otros_recursos_ac, formula, fuente, observacion)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (run_id, actividad_id, metadatos["codigo_actividad"], metadatos["nombre_actividad"], valor,
+                 "SUM(costo_recurso_ac) con ajustes explicitos", "Detalle EC-AC y simulacion", NOTA_SIMULACION),
+            )
         if columna == "costo_soporte_ac":
             fila = conn.execute(
                 "SELECT costo_mantenimiento_ac, costo_control_calidad_ac, costo_ingenieria_ac, costo_soporte_ac "
@@ -587,19 +648,21 @@ def apply_activity_overrides(conn: sqlite3.Connection, run_id: int, ajustes: lis
                 anterior = safe_float(fila[3])
                 factor = valor / anterior if anterior else 0.0
                 mant = safe_float(fila[0]) * factor if anterior else valor
+                partes = [mant, safe_float(fila[1]) * factor, safe_float(fila[2]) * factor]
+                partes[-1] = valor - sum(partes[:2])
+                for tabla, parcial in zip(("soporte_mantenimiento_ac", "soporte_control_calidad_ac", "soporte_ingenieria_ac"), partes):
+                    _ajustar_detalle(conn, tabla, run_id, "actividad_id", actividad_id, parcial, metadatos)
                 conn.execute(
                     """UPDATE soporte_actividad SET costo_mantenimiento_ac = ?, costo_control_calidad_ac = ?,
                        costo_ingenieria_ac = ?, costo_soporte_ac = ?, observacion = COALESCE(observacion, '') || ?
                        WHERE run_id = ? AND actividad_id = ?""",
-                    (mant, safe_float(fila[1]) * factor, safe_float(fila[2]) * factor, valor, NOTA_SIMULACION,
+                    (*partes, valor, NOTA_SIMULACION,
                      run_id, actividad_id),
                 )
-        conn.execute(
-            """UPDATE actividad_total SET costo_conversion_ac = costo_mod_ac + costo_otros_recursos_ac,
-                   costo_total_ac = costo_mod_ac + costo_otros_recursos_ac + costo_soporte_ac
-               WHERE run_id = ? AND actividad_id = ?""",
-            (run_id, actividad_id),
-        )
+    calculate_activity_totals(conn, run_id)
+    for actividad_id in afectadas:
+        conn.execute("UPDATE actividad_total SET observacion = observacion || ? WHERE run_id = ? AND actividad_id = ?",
+                     (NOTA_SIMULACION, run_id, actividad_id))
 
 
 def run_model_1_calculation(db_path: str | Path, ajustes: list[dict] | None = None) -> int:
@@ -613,6 +676,9 @@ def run_model_1_calculation(db_path: str | Path, ajustes: list[dict] | None = No
         raise RuntimeError(model_1.reason)
 
     with db_session(db_path) as conn:
+        from .kardex_compras import validar_para_costeo
+
+        validar_para_costeo(conn)
         clear_calculated_tables(conn)
         run_id = start_calculation_run(
             conn, "MODELO_1", "Modelo ABC por Ordenes de Trabajo" + (" (simulacion)" if ajustes else "")
@@ -620,11 +686,13 @@ def run_model_1_calculation(db_path: str | Path, ajustes: list[dict] | None = No
         try:
             build_kardex_from_compras(conn, run_id)
             calculate_direct_costs(conn, run_id)
+            registrar_bases_calculadas(conn, ("cmd_ot", "csd_ot"))
             if ajustes:
                 apply_direct_cost_overrides(conn, run_id, ajustes)
             calculate_mod_to_activities(conn, run_id)
             calculate_otros_recursos_to_activities(conn, run_id)
             calculate_support_to_activities(conn, run_id)
+            registrar_bases_calculadas(conn, [t for t in DETALLES_AJUSTABLES if t not in ("cmd_ot", "csd_ot")])
             calculate_activity_totals(conn, run_id)
             if ajustes:
                 apply_activity_overrides(conn, run_id, ajustes)

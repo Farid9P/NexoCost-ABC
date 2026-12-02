@@ -1,0 +1,434 @@
+[
+  {
+    "periodo_id": "PER2010-01",
+    "ventas": 295704.03,
+    "costo_total": 313303.54800174985,
+    "cmd": 160095.6980017498,
+    "produccion": 136495.85,
+    "soporte": 16712.0,
+    "margen_operativo": -17599.51800174979,
+    "unidades": 35545.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-01",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 14124.0,
+        "ventas": 110732.16,
+        "margen_operativo": -4135.266999866672,
+        "rentabilidad": -0.0373447695761256
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-01",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 15414.0,
+        "ventas": 146587.14,
+        "margen_operativo": -14323.018700944256,
+        "rentabilidad": -0.09770992667531582
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-01",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 6007.0,
+        "ventas": 38384.73,
+        "margen_operativo": 858.767699061139,
+        "rentabilidad": 0.022372638782691422
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-02",
+    "ventas": 273835.86,
+    "costo_total": 312190.19920027046,
+    "cmd": 148265.56920027046,
+    "produccion": 135169.63,
+    "soporte": 28755.0,
+    "margen_operativo": -38354.33920027044,
+    "unidades": 32603.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-02",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 12979.0,
+        "ventas": 102534.1,
+        "margen_operativo": -13161.548600714768,
+        "rentabilidad": -0.12836264814061632
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-02",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 14092.0,
+        "ventas": 135565.04,
+        "margen_operativo": -23686.019300392793,
+        "rentabilidad": -0.1747207045444223
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-02",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 5532.0,
+        "ventas": 35736.72,
+        "margen_operativo": -1506.7712991628828,
+        "rentabilidad": -0.04216311119663144
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-03",
+    "ventas": 509069.4,
+    "costo_total": 442914.86310197785,
+    "cmd": 271958.24310197786,
+    "produccion": 150844.62,
+    "soporte": 20112.0,
+    "margen_operativo": 66154.53689802215,
+    "unidades": 60207.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-03",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 23668.0,
+        "ventas": 187687.24,
+        "margen_operativo": 34613.295599180674,
+        "rentabilidad": 0.18442007884596032
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-03",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 26423.0,
+        "ventas": 254717.72,
+        "margen_operativo": 24316.677899651346,
+        "rentabilidad": 0.09546519927883834
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-03",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 10116.0,
+        "ventas": 66664.44,
+        "margen_operativo": 7224.563399190139,
+        "rentabilidad": 0.10837207061501061
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-04",
+    "ventas": 698219.99,
+    "costo_total": 544802.5573981206,
+    "cmd": 359743.4773981206,
+    "produccion": 162365.08,
+    "soporte": 22694.000000000004,
+    "margen_operativo": 153417.4326018794,
+    "unidades": 80128.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-04",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 31303.0,
+        "ventas": 255745.51,
+        "margen_operativo": 72976.40320023097,
+        "rentabilidad": 0.2853477396347289
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-04",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 35231.0,
+        "ventas": 349491.52,
+        "margen_operativo": 64620.55720075115,
+        "rentabilidad": 0.1848987843846716
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-04",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 13594.0,
+        "ventas": 92982.96,
+        "margen_operativo": 15820.472200897293,
+        "rentabilidad": 0.17014377904185124
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-05",
+    "ventas": 804834.4199999999,
+    "costo_total": 603932.4426994203,
+    "cmd": 410091.64269942034,
+    "produccion": 169667.8,
+    "soporte": 24173.0,
+    "margen_operativo": 200901.97730057966,
+    "unidades": 91417.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-05",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 35884.0,
+        "ventas": 296043.0,
+        "margen_operativo": 94747.88240035292,
+        "rentabilidad": 0.32004770388204723
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-05",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 40516.0,
+        "ventas": 406375.48,
+        "margen_operativo": 88235.88400072636,
+        "rentabilidad": 0.21712895669966695
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-05",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 15017.0,
+        "ventas": 102415.94,
+        "margen_operativo": 17918.210899500387,
+        "rentabilidad": 0.17495529406360363
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-06",
+    "ventas": 913036.8,
+    "costo_total": 639152.4134993579,
+    "cmd": 443602.1134993579,
+    "produccion": 170383.30000000002,
+    "soporte": 25167.000000000004,
+    "margen_operativo": 273884.3865006421,
+    "unidades": 98467.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-06",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 38937.0,
+        "ventas": 340698.75,
+        "margen_operativo": 129628.30980072686,
+        "rentabilidad": 0.3804777968828088
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-06",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 44039.0,
+        "ventas": 460647.94,
+        "margen_operativo": 120001.89610044975,
+        "rentabilidad": 0.2605067464329695
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-06",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 15491.0,
+        "ventas": 111690.11,
+        "margen_operativo": 24254.180599465497,
+        "rentabilidad": 0.21715602750740864
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-07",
+    "ventas": 888730.0,
+    "costo_total": 640276.0764000018,
+    "cmd": 443993.2564000017,
+    "produccion": 171180.82,
+    "soporte": 25102.0,
+    "margen_operativo": 248453.92359999832,
+    "unidades": 98020.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-07",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 38174.0,
+        "ventas": 324479.0,
+        "margen_operativo": 115329.26800016157,
+        "rentabilidad": 0.35542906628830084
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-07",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 44039.0,
+        "ventas": 453602.0,
+        "margen_operativo": 111914.31460061722,
+        "rentabilidad": 0.24672359160809965
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-07",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 15807.0,
+        "ventas": 110649.0,
+        "margen_operativo": 21210.340999219545,
+        "rentabilidad": 0.19169030898805722
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-08",
+    "ventas": 1002448.17,
+    "costo_total": 681648.910398958,
+    "cmd": 480633.21039895806,
+    "produccion": 175303.7,
+    "soporte": 25712.000000000004,
+    "margen_operativo": 320799.259601042,
+    "unidades": 105794.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-08",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 41228.0,
+        "ventas": 365280.08,
+        "margen_operativo": 144225.87220010543,
+        "rentabilidad": 0.3948364011530698
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-08",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 48443.0,
+        "ventas": 519308.96,
+        "margen_operativo": 149591.51370029626,
+        "rentabilidad": 0.2880587958665228
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-08",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 16123.0,
+        "ventas": 117859.13,
+        "margen_operativo": 26981.87370064032,
+        "rentabilidad": 0.22893325023390482
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-09",
+    "ventas": 1104595.19,
+    "costo_total": 706949.89640107,
+    "cmd": 498783.04640106997,
+    "produccion": 181107.85,
+    "soporte": 27059.0,
+    "margen_operativo": 397645.29359893,
+    "unidades": 112463.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-09",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 43900.0,
+        "ventas": 403880.0,
+        "margen_operativo": 176214.9759998958,
+        "rentabilidad": 0.4363052787954239
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-09",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 51966.0,
+        "ventas": 574743.96,
+        "margen_operativo": 187215.86329996993,
+        "rentabilidad": 0.3257378525560668
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-09",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 16597.0,
+        "ventas": 125971.23,
+        "margen_operativo": 34214.454299064266,
+        "rentabilidad": 0.27160530463236937
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-10",
+    "ventas": 1013318.6,
+    "costo_total": 699096.5605004402,
+    "cmd": 495910.00050044013,
+    "produccion": 176987.56000000003,
+    "soporte": 26199.0,
+    "margen_operativo": 314222.03949955985,
+    "unidades": 107122.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-10",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 41991.0,
+        "ventas": 368680.98,
+        "margen_operativo": 141332.03579929518,
+        "rentabilidad": 0.3833450692229775
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-10",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 49324.0,
+        "ventas": 529246.52,
+        "margen_operativo": 148424.2143997087,
+        "rentabilidad": 0.28044438421571233
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-10",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 15807.0,
+        "ventas": 115391.1,
+        "margen_operativo": 24465.78930055598,
+        "rentabilidad": 0.2120249248040445
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-11",
+    "ventas": 618438.41,
+    "costo_total": 649611.537898827,
+    "cmd": 459089.887898827,
+    "produccion": 164052.65000000002,
+    "soporte": 26469.0,
+    "margen_operativo": -31173.12789882697,
+    "unidades": 78325.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-11",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 30539.0,
+        "ventas": 224461.65,
+        "margen_operativo": 11623.119300678345,
+        "rentabilidad": 0.0517822055601852
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-11",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 34350.0,
+        "ventas": 311211.0,
+        "margen_operativo": -27708.97649947727,
+        "rentabilidad": -0.08903598041032378
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-11",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 13436.0,
+        "ventas": 82765.76,
+        "margen_operativo": -15087.270700028046,
+        "rentabilidad": -0.18228879551191274
+      }
+    ]
+  },
+  {
+    "periodo_id": "PER2010-12",
+    "ventas": 754771.69,
+    "costo_total": 633584.233199194,
+    "cmd": 442646.0231991939,
+    "produccion": 167082.21000000002,
+    "soporte": 23856.0,
+    "margen_operativo": 121187.45680080609,
+    "unidades": 87653.0,
+    "por_ot": [
+      {
+        "codigo_ot": "OT-FRENOSA-SW50-2010-12",
+        "codigo_producto": "FEF0014P_SW50",
+        "unidades": 34357.0,
+        "ventas": 277260.99,
+        "margen_operativo": 67991.33100011515,
+        "rentabilidad": 0.24522501705023544
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9000-2010-12",
+        "codigo_producto": "FEF0014P_FRE9000",
+        "unidades": 38754.0,
+        "ventas": 380951.82,
+        "margen_operativo": 48188.91030084943,
+        "rentabilidad": 0.12649607580520136
+      },
+      {
+        "codigo_ot": "OT-FRENOSA-FRE9002-2010-12",
+        "codigo_producto": "FEF0011P_FRE9002",
+        "unidades": 14542.0,
+        "ventas": 96558.88,
+        "margen_operativo": 5007.21549984151,
+        "rentabilidad": 0.05185660293327252
+      }
+    ]
+  }
+]

@@ -84,9 +84,9 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     # ---------------------------------------------------------------- Detalle mensual OT
     dm = wb.create_sheet("Detalle_mensual_OT")
     _titulo(dm, "DETALLE MENSUAL POR OT (resultados del calculo ABC de cada mes)", "Azul = dato calculado por el sistema en el mes; negro = formula.")
-    _cabecera(dm, 4, ["Año", "Mes", "Mes (texto)", "En rango", "Periodo", "OT del mes", "Producto", "Cantidad producida",
+    _cabecera(dm, 4, ["Año", "Mes", "Mes (texto)", "En rango", "Periodo", "Objeto del mes", "Producto", "Cantidad producida",
                       "CMD", "MOD (PD)", "Otros recursos", "Costo produccion", "Costo soporte", "CSD", "Costo total OT",
-                      "Costo unitario", "Ventas netas", "Margen bruto", "Margen operativo", "Rentabilidad operativa"],
+                      "Costo unitario", "Ventas netas", "Margen bruto", "Margen bruto", "Margen bruto %"],
               [7, 6, 14, 9, 13, 26, 20, 13, 14, 13, 13, 14, 13, 9, 15, 11, 15, 14, 15, 11])
     r = 5
     for mes in meses_detalle:
@@ -103,7 +103,7 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
             dm.cell(r, 15, f"=I{r}+L{r}+M{r}+N{r}")
             dm.cell(r, 16, f"=IFERROR(O{r}/H{r},0)")
             dm.cell(r, 17, ventas.get(h.get("ot_id"))).font = F_IN
-            dm.cell(r, 18, f"=Q{r}-I{r}-L{r}")
+            dm.cell(r, 18, f"=Q{r}-I{r}-L{r}-N{r}")
             dm.cell(r, 19, f"=R{r}-M{r}")
             dm.cell(r, 20, f"=IFERROR(S{r}/Q{r},0)")
             for col in range(8, 21):
@@ -141,7 +141,7 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     # ---------------------------------------------------------------- Detalle AC-OT
     dx = wb.create_sheet("Detalle_AC_OT")
     _titulo(dx, "DETALLE MENSUAL AC → OT (Proceso 2 de cada mes)", "Azul = dato calculado por el sistema.")
-    _cabecera(dx, 4, ["Año", "Mes", "Mes (texto)", "En rango", "Actividad", "Nombre actividad", "OT del mes", "Producto",
+    _cabecera(dx, 4, ["Año", "Mes", "Mes (texto)", "En rango", "Actividad", "Nombre actividad", "Objeto del mes", "Producto",
                       "Costo conversion AC", "Costo conversion OT", "Costo soporte AC", "Costo soporte OT"],
               [7, 6, 14, 9, 10, 30, 26, 20, 15, 15, 15, 15])
     r = 5
@@ -177,7 +177,7 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     # ---------------------------------------------------------------- Hoja de costos consolidada
     hc = wb.create_sheet("Hoja_costos")
     _titulo(hc, f"HOJA DE COSTOS POR OT — {payload['titulo']}", "Suma de las OT mensuales de cada producto (SUMIFS sobre Detalle_mensual_OT, En rango = Sí).")
-    _cabecera(hc, 4, ["OT (linea)", "Producto", "OT incluidas", "Cantidad producida", "CMD", "MOD (PD)", "Otros recursos",
+    _cabecera(hc, 4, ["Objeto de costo", "Producto", "OT incluidas", "Cantidad producida", "CMD", "MOD (PD)", "Otros recursos",
                       "Costo produccion", "Costo soporte", "CSD", "Costo total OT", "Costo unitario OT"],
               [22, 20, 48, 14, 15, 14, 14, 15, 14, 10, 16, 13])
     cols_dm = {"D": "H", "E": "I", "F": "J", "G": "K", "H": "L", "I": "M", "J": "N"}
@@ -208,19 +208,19 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
 
     # ---------------------------------------------------------------- Estado de resultados consolidado
     er = wb.create_sheet("Estado_resultados")
-    _titulo(er, f"ESTADO DE RESULTADOS POR OT — {payload['titulo']}", "Suma de los meses en rango; rentabilidad = margen operativo / ventas del rango.")
-    _cabecera(er, 4, ["OT (linea)", "Producto", "Ventas netas", "Materia prima directa", "Costos de conversion", "Margen bruto",
-                      "Procesos de soporte", "Margen operativo", "Rentabilidad operativa"],
-              [22, 20, 16, 16, 16, 15, 15, 16, 13])
+    _titulo(er, f"ESTADO DE RESULTADOS POR OT — {payload['titulo']}", "Suma de los meses en rango; rentabilidad = margen bruto / ventas del rango.")
+    _cabecera(er, 4, ["Objeto de costo", "Producto", "Ventas netas", "Materia prima directa", "Costos de conversion", "Margen bruto",
+                      "Procesos de soporte", "Margen bruto", "Margen bruto %", "Servicios directos (CSD)"],
+              [22, 20, 16, 16, 16, 15, 15, 16, 13, 18])
     r = 5
     for fila in payload["estado"]:
         er.cell(r, 1, fila["codigo_ot"]).font = F_NOR
         er.cell(r, 2, fila["codigo_producto"]).font = F_NOR
-        for destino, origen in (("C", "Q"), ("D", "I"), ("E", "L"), ("G", "M")):
+        for destino, origen in (("C", "Q"), ("D", "I"), ("E", "L"), ("G", "M"), ("J", "N")):
             c = er[f"{destino}{r}"]
             c.value = "=" + sumifs("Detalle_mensual_OT", origen, fin_dm, [("G", f"$B{r}"), ("D", '"Sí"')])
             c.font, c.number_format = F_LINK, NUM
-        er[f"F{r}"] = f"=C{r}-D{r}-E{r}"
+        er[f"F{r}"] = f"=C{r}-D{r}-E{r}-J{r}"
         er[f"H{r}"] = f"=F{r}-G{r}"
         er[f"I{r}"] = f"=IFERROR(H{r}/C{r},0)"
         er[f"F{r}"].number_format = er[f"H{r}"].number_format = NUM
@@ -228,7 +228,7 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
         r += 1
     fin_er = r - 1
     er.cell(r, 1, "TOTAL").font = F_BOLD
-    for col in "CDEFGH":
+    for col in "CDEFGHJ":
         c = er[f"{col}{r}"]
         c.value = f"=SUM({col}5:{col}{fin_er})"
         c.font, c.fill, c.number_format = F_BOLD, FILL_TOT, NUM
@@ -271,7 +271,7 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     ):
         ws = wb.create_sheet(nombre)
         _titulo(ws, f"{titulo2} — {payload['titulo']}", "Suma mensual por actividad y producto; peso efectivo = costo asignado a la OT / costo de la actividad.")
-        _cabecera(ws, 4, ["Actividad", "Nombre actividad", "OT (linea)", "Producto", "Costo AC", "Costo asignado a OT", "Peso efectivo AC-OT"],
+        _cabecera(ws, 4, ["Actividad", "Nombre actividad", "Objeto de costo", "Producto", "Costo AC", "Costo asignado a OT", "Peso efectivo AC-OT"],
                   [10, 30, 22, 20, 16, 17, 13])
         r = 5
         for fila in filas:
@@ -294,7 +294,7 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     ev = wb.create_sheet("Evolucion_mensual")
     _titulo(ev, f"EVOLUCION MENSUAL — {payload['titulo']}", "SUMIFS por año y mes sobre Detalle_mensual_OT.")
     _cabecera(ev, 4, ["Año", "Mes", "Mes (texto)", "Unidades", "Ventas netas", "CMD", "Costo produccion", "Costo soporte",
-                      "Costo total", "Margen bruto", "Margen operativo", "Rentabilidad operativa", "Costo unitario medio"],
+                      "Costo total", "Margen bruto", "Margen bruto", "Margen bruto %", "Costo unitario medio"],
               [7, 6, 15, 12, 15, 14, 15, 14, 15, 14, 15, 12, 12])
     r = 5
     for mes in payload["meses_con_datos"]:
@@ -330,7 +330,7 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
         _titulo(cp, f"COMPARATIVO {tipo_comp.upper()} {anio_comp}",
                 "SUMIFS por año y rango de meses sobre Detalle_mensual_OT (todos los meses procesados del año).")
         _cabecera(cp, 4, ["Subperiodo", "Año", "Mes inicial", "Mes final", "Meses con datos", "Unidades", "Ventas netas",
-                          "Costo total", "Margen bruto", "Margen operativo", "Rentabilidad operativa", "Estado"],
+                          "Costo total", "Margen bruto", "Margen bruto", "Margen bruto %", "Estado"],
                   [40, 7, 9, 9, 10, 12, 16, 16, 15, 16, 12, 11])
         r = 5
         for b in comparativo:
@@ -390,8 +390,8 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
         ("Costo unitario medio (S/)", f"=IFERROR(B6/B4,0)", CU),
         ("Costo unitario promedio de las OT (S/)", f"=IFERROR(AVERAGE('Hoja_costos'!L5:L{fin_hc}),0)", CU),
         ("Margen bruto (S/)", f"='Estado_resultados'!F{tot_er}", NUM),
-        ("Margen operativo (S/)", f"='Estado_resultados'!H{tot_er}", NUM),
-        ("Rentabilidad operativa global", f"=IFERROR(B10/B5,0)", PCT),
+        ("Margen bruto (S/)", f"='Estado_resultados'!H{tot_er}", NUM),
+        ("Margen bruto % global", f"=IFERROR(B10/B5,0)", PCT),
         ("Rentabilidad promedio de las OT", f"=IFERROR(AVERAGE('Estado_resultados'!I5:I{fin_er}),0)", PCT),
     ]
     for i, (concepto, formula, fmt) in enumerate(filas, start=4):
@@ -415,13 +415,17 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     notas = [
         "Notas:",
         "Las hojas Detalle_* tienen los resultados del calculo ABC de cada mes (azul); las demas hojas los suman con formulas.",
-        "Las OT de cada mes se agrupan por producto: la OT (linea) del rango es la suma de las OT mensuales de ese producto.",
+        "Las OT de cada mes se agrupan por producto: la Objeto de costo del rango es la suma de las OT mensuales de ese producto.",
         "Costo unitario y rentabilidad se calculan con los totales del rango (no son promedio de los meses).",
         "Fuente: " + payload.get("fuente", ""),
     ]
     for i, texto in enumerate(notas, start=fila):
         resumen.cell(i, 1, texto).font = F_BOLD if texto == "Notas:" else F_NOR
 
+    er.column_dimensions['F'].hidden = True
+    er['F4'] = 'Subtotal antes de soporte (interno)'
+    dm.column_dimensions['R'].hidden = True
+    dm['R4'] = 'Subtotal antes de soporte (interno)'
     for ws in wb.worksheets:
         ws.sheet_view.showGridLines = ws.title.startswith("Detalle") or ws.title == "Resumen"
     output_dir = Path(output_dir)
@@ -444,7 +448,7 @@ def _grafico_evolucion(ws, fin: int) -> None:
     from openpyxl.chart import BarChart, LineChart, Reference
 
     barras = BarChart()
-    barras.title = "Ventas, costo total y margen operativo por mes"
+    barras.title = "Ventas, costo total y margen bruto por mes"
     barras.y_axis.title = "Soles"
     for col in (5, 9, 11):
         barras.add_data(Reference(ws, min_col=col, min_row=4, max_row=fin), titles_from_data=True)
@@ -453,7 +457,7 @@ def _grafico_evolucion(ws, fin: int) -> None:
     barras.width, barras.height = 24, 9
     ws.add_chart(barras, f"B{fin + 4}")
     linea = LineChart()
-    linea.title = "Rentabilidad operativa por mes"
+    linea.title = "Margen bruto % por mes"
     linea.add_data(Reference(ws, min_col=12, min_row=4, max_row=fin), titles_from_data=True)
     linea.set_categories(Reference(ws, min_col=3, min_row=5, max_row=fin))
     linea.y_axis.number_format = "0%"
@@ -466,7 +470,7 @@ def _grafico_comparativo(ws, fin: int) -> None:
     from openpyxl.chart import BarChart, Reference
 
     graf = BarChart()
-    graf.title = "Ventas, costo total y margen operativo por subperiodo"
+    graf.title = "Ventas, costo total y margen bruto por subperiodo"
     for col in (7, 8, 10):
         graf.add_data(Reference(ws, min_col=col, min_row=4, max_row=fin), titles_from_data=True)
     graf.set_categories(Reference(ws, min_col=1, min_row=5, max_row=fin))

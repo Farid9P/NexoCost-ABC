@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
@@ -11,6 +13,25 @@ from .documents import generate_all_documents
 from .importers import import_excel_to_sqlite, validate_workbook
 from .model_availability import evaluate_models
 from .reports import generate_all_reports
+
+
+def run_selected_files_tests(excel_paths: list[str | Path], output_dir: str | Path = REPORTS_DIR) -> tuple[list[dict], Path]:
+    """Prueba rutas reales en bases descartables; no recibe ni modifica la base de la sesion."""
+    from .documents import generate_informe_pruebas
+
+    if not excel_paths:
+        raise ValueError("Seleccione al menos un Excel maestro para ejecutar las pruebas.")
+    destino = Path(output_dir) / "Pruebas" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    results = []
+    with tempfile.TemporaryDirectory(prefix="abc_pruebas_") as tmp:
+        for i, ruta in enumerate(excel_paths, start=1):
+            ruta = Path(ruta)
+            # Nombres cortos: el proyecto puede estar en una ruta profunda de OneDrive.
+            carpeta = destino / f"{i:02d}"
+            filas = run_functional_tests(ruta, Path(tmp) / f"prueba_{i}.sqlite", carpeta, carpeta)
+            results.extend({**f, "archivo": ruta.name} for f in filas)
+        informe = generate_informe_pruebas(Path(tmp) / "prueba_1.sqlite", results, destino)
+    return results, informe
 
 
 def _count(conn, table: str, run_id: int | None = None) -> int:
@@ -54,7 +75,7 @@ def run_functional_tests(
     )
     _record(
         results,
-        "Bloqueo de Modelo 2 y Modelo 3",
+        "Seleccion exclusiva del Modelo 1",
         lambda: _assert_model_blocking(db_path),
     )
     _record(
@@ -120,11 +141,12 @@ def _assert_import(excel_path: Path, db_path: Path) -> str:
 
 def _assert_model_blocking(db_path: Path) -> str:
     models = evaluate_models(db_path)
-    model_2 = next(item for item in models if item.code == "MODELO_2")
-    model_3 = next(item for item in models if item.code == "MODELO_3")
-    if model_2.available or model_3.available:
-        raise AssertionError("Modelo 2 o Modelo 3 no deben estar disponibles.")
-    return "Modelo 2 y Modelo 3 bloqueados por datos faltantes."
+    if [item.code for item in models] != ["MODELO_1"]:
+        raise AssertionError("La seleccion debe contener unicamente el Modelo 1.")
+    if not models[0].available:
+        raise AssertionError(models[0].reason)
+    return "Modelo 1 es el unico modelo seleccionable y esta disponible."
+
 
 
 def _assert_calculation(db_path: Path, state: dict[str, int]) -> str:
@@ -236,10 +258,14 @@ def _assert_documents(db_path: Path, documents_dir: Path, test_results: list[dic
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ejecuta pruebas funcionales del Sistema de Costos ABC Frenosa.")
     parser.add_argument("--excel", default=str(DEFAULT_EXCEL_PATH))
-    parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    parser.add_argument("--db", default=None, help="Base de prueba explicita; si se omite se usa una base temporal.")
     parser.add_argument("--reports-dir", default=str(REPORTS_DIR))
     args = parser.parse_args()
-    results = run_functional_tests(args.excel, args.db, args.reports_dir, args.reports_dir)
+    if args.db:
+        results = run_functional_tests(args.excel, args.db, args.reports_dir, args.reports_dir)
+    else:
+        results, informe = run_selected_files_tests([args.excel], args.reports_dir)
+        print(f"Informe de pruebas: {informe}")
     for item in results:
         status = "OK" if item["ok"] else "ERROR"
         print(f"[{status}] {item['prueba']}: {item['detalle']}")

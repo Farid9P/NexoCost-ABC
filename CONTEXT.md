@@ -1,3 +1,21 @@
+Actualizacion funcional del 2 de diciembre de 2026 (prevalece sobre las referencias historicas siguientes):
+- Solo se ofrece el Modelo 1 en la seleccion de la aplicacion; los modelos 2 y 3 no se muestran.
+- La aplicacion realiza todos los calculos a partir de datos fuente del Excel, sin resultados precargados ni formulas de calculo en los archivos de entrada.
+- Se conservan los valores exactos y los resultados de los doce meses de 2010; no normalizar los porcentajes originales para forzar un total de 100 %.
+- El kardex permite ver todos los materiales o filtrar uno, y editar los datos de entrada para simulaciones. Los saldos y costos promedio son resultados calculados.
+- Ver calculos y simular valores abre los detalles del modulo; Ejecutar nuevos calculos actualiza los resultados y Restablecer valores iniciales recupera la base importada.
+- La navegacion Ir al modulo se sincroniza con la pestana activa. Los reportes conservan matrices, detalles y graficos.
+- El agente y la compilacion del ejecutable siguen pendientes hasta terminar la definicion funcional.
+
+Actualizacion funcional del 1 de diciembre de 2026 (prevalece sobre las referencias anteriores a OT):
+- El sistema es generico para empresas; Frenosa es un caso de estudio.
+- El objeto de costo de Frenosa es Producto terminado. Se usa una sola hoja Objetos_Costo.
+- Costos_Indirectos agrupa los registros de todos los recursos indirectos, manteniendo cada elemento separado. Inductores_CI_AC reune sus inductores. AC_OC_Pesos conserva las rutas de produccion y soporte, porque tienen pesos diferentes.
+- La tabla fisica unica es objetos_costo; ordenes_trabajo es una vista interna de compatibilidad, sin datos independientes.
+- Las pantallas y reportes usan EC-AC y AC-OC y matrices por objeto. Margen bruto = ventas - costo total de fabricacion, incluido soporte. No se presenta resultado operativo sin gastos administrativos, comerciales y financieros.
+- Los nombres propuestos de inductores estan identificados; los porcentajes y costos originales se conservan. Los identificadores y metadatos tecnicos permanecen para trazabilidad y se ocultan de la vista principal.
+- El agente y la compilacion del ejecutable se revisaran al finalizar la definicion del sistema.
+
 # CONTEXT.md — Contexto académico y operativo del proyecto
 
 ## 1. Objetivo del proyecto
@@ -586,3 +604,7 @@ La entrega final debe incluir:
 8. Informe de pruebas.
 9. Informe de propuestas de mejora.
 10. ZIP o RAR final.
+
+Actualizacion de usabilidad del 2 de diciembre de 2026: los inductores CI-AC muestran el nombre del recurso; las tablas ofrecen Ver detalles mediante un ojo y una ventana, sin panel inferior. Proceso 2 muestra totales por objeto, distinguiendo MOD + CIF de CIF sin MOD. El Excel de julio conserva sus datos y tiene formato legible.
+
+Cierre previo a NexoBot (2 de diciembre de 2026): el archivo de julio fue regenerado y su apertura normal se verifico en Microsoft Excel. Se conservaron las 16 hojas y todos sus valores. Las ultimas comprobaciones incluyeron 11 pruebas de interfaz y 8 pruebas de integridad y resultados de los doce meses. NexoBot y la nueva compilacion del ejecutable quedan para la siguiente etapa.

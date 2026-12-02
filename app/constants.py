@@ -28,8 +28,8 @@ IMAGES_MODELS_DIR = RESOURCE_DIR / "images_models"
 DEFAULT_DB_PATH = ROOT_DIR / "costos_abc_frenosa.sqlite"
 DEFAULT_EXCEL_PATH = DATA_DIR / "frenosa_datos_entrada_abc.xlsx"
 
-APP_TITLE = "Sistema de Costos ABC Frenosa"
-MODEL_1_VISUAL_NAME = "Modelo ABC por Ordenes de Trabajo"
+APP_TITLE = "Sistema de Costos Basado en Actividades"
+MODEL_1_VISUAL_NAME = "Modelo ABC por Objetos de Costo"
 MODEL_2_BLOCK_MESSAGE = (
     "El Modelo 2 requiere la ruta EC -> CA -> AC -> OC; no se puede ejecutar "
     "porque el Excel importado no contiene centros de actividad ni los "
@@ -38,7 +38,7 @@ MODEL_2_BLOCK_MESSAGE = (
 MODEL_3_BLOCK_MESSAGE = (
     "El Modelo 3 requiere una estructura escalonada de centros y actividades "
     "de apoyo, operacion y estrategia; no se puede ejecutar con la informacion "
-    "disponible de Frenosa."
+    "importada para la empresa."
 )
 
 REQUIRED_FILES = [
@@ -311,6 +311,7 @@ OPTIONAL_SHEET_SPECS: dict[str, list[str]] = {
 
 # Columnas opcionales dentro de hojas obligatorias (se importan si existen).
 OPTIONAL_COLUMNS: dict[str, list[str]] = {
+    "Objetos_Costo": ["tipo_objeto"],
     "Ventas": ["cantidad_vendida", "valor_venta_unitario_soles"],
     "Compras": ["flete_soles"],
 }

@@ -3,7 +3,7 @@
 Toma como guía el Excel maestro del caso (julio 2010): misma estructura de
 hojas y columnas. Julio conserva los datos reales del caso; los demás meses
 son datos ficticios con escenarios (estacionalidad, precios, alza del material,
-reparaciones) para que haya meses con más rentabilidad operativa que julio y
+reparaciones) para que haya meses con más margen bruto porcentual que julio y
 meses con rentabilidad negativa.
 
 Uso:
@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app.kardex_compras import valorizar  # noqa: E402
+from app.input_layout import normalizar
 
 MAESTRO = ROOT / "data" / "frenosa_datos_entrada_abc.xlsx"
 SALIDA = ROOT / "data" / "simulacion_2010"
@@ -47,7 +48,7 @@ FUENTE_SIM = ("Simulación académica 2010 (datos ficticios) elaborada con la es
 ESCENARIOS = {
     1: dict(vol=(0.37, 0.35, 0.38), mat=1.00, operarios=52, efic=0.97, extra={}, objetivo=-0.06,
             texto="Temporada baja por vacaciones: la demanda cae a cerca de un tercio de julio y se ofrecen descuentos; "
-                  "la planilla y los demás costos fijos se mantienen, por eso hay pérdida operativa."),
+                  "la planilla y los demás costos fijos se mantienen, por eso hay pérdida bruta."),
     2: dict(vol=(0.34, 0.32, 0.35), mat=1.01, operarios=52, efic=1.03, extra={"MAQ004": 12500}, objetivo=-0.14,
             texto="Demanda mínima, descuentos y reparación mayor de la prensa hidráulica (S/ 12,500): el peor mes del año."),
     3: dict(vol=(0.62, 0.60, 0.64), mat=1.00, operarios=56, efic=0.98, extra={}, objetivo=0.13,
@@ -68,7 +69,7 @@ ESCENARIOS = {
              texto="Demanda alta; el material empieza a subir."),
     11: dict(vol=(0.80, 0.78, 0.85), mat=1.30, operarios=60, efic=1.00, extra={"MAQ006": 4200}, objetivo=-0.05,
              texto="Alza de 30 % en el material importado, guerra de precios y cambio de rodillos de la lijadora: "
-                   "pérdida operativa."),
+                   "pérdida bruta."),
     12: dict(vol=(0.90, 0.88, 0.92), mat=1.12, operarios=59, efic=0.97, extra={}, objetivo=0.16,
              texto="Recuperación parcial de precios; el material sigue caro."),
 }
@@ -266,7 +267,7 @@ def simular_kardex_materiales(materiales_por_mes: dict[int, list[dict]]) -> dict
 
 def construir_mes(mes: int, indice_precio: float, ruido: random.Random) -> tuple[Path, list[dict]]:
     esc = ESCENARIOS[mes]
-    wb = openpyxl.load_workbook(MAESTRO)
+    wb = normalizar(openpyxl.load_workbook(MAESTRO, data_only=True))
     per_id = f"PER2010-{mes:02d}"
     nombre_mes = f"{MESES[mes - 1]} 2010"
     real = mes == 7
@@ -401,6 +402,7 @@ def construir_mes(mes: int, indice_precio: float, ruido: random.Random) -> tuple
             vvu = r2(vvu_julio * indice_precio * ruido.uniform(0.99, 1.01))
             row[col(hdr, "cantidad_vendida")].value = q
             row[col(hdr, "ventas_netas_soles")].value = r2(q * vvu)
+            row[col(hdr, "valor_venta_unitario_soles")].value = vvu
             row[col(hdr, "fuente")].value = FUENTE_SIM
             row[col(hdr, "observacion")].value = (
                 f"Simulado: cantidad vendida = cantidad producida; valor de venta unitario S/ {vvu:,.2f} "
@@ -550,6 +552,8 @@ def generar(indices: dict[int, float], actualizar_maestro: bool = True) -> list[
     (ROOT / "tools" / "cmd_objetivo_2010.json").write_text(json.dumps(objetivos, ensure_ascii=False, indent=1), encoding="utf-8")
     for mes, ruta in enumerate(rutas, start=1):
         escribir_compras(ruta, kardex[mes], f"PER2010-{mes:02d}", f"CMP{mes:02d}")
+        from tools.migrar_entrada_unificada import migrar
+        migrar(ruta)
     if actualizar_maestro:
         escribir_compras(MAESTRO, kardex[7], "PER001", "CMP", quitar_sufijo="-2010-07")
     return rutas

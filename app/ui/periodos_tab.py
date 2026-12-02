@@ -27,8 +27,10 @@ def formatear(filas: list[dict]) -> list[dict]:
         for clave, valor in fila.items():
             if clave.startswith("_"):
                 continue
+            if clave == 'margen_bruto': continue
+            clave = {'margen_operativo':'margen_bruto','rentabilidad_operativa':'margen_bruto_pct'}.get(clave,clave)
             if isinstance(valor, float):
-                valor = f"{valor:,.0f}" if clave in ENTEROS else f"{valor:,.4f}" if clave in DECIMALES_4 else f"{valor:,.2f}"
+                valor = f"{valor:.2%}" if clave=='margen_bruto_pct' else f"{valor:,.0f}" if clave in ENTEROS else f"{valor:,.4f}" if clave in DECIMALES_4 else f"{valor:,.2f}"
             nueva[clave] = valor
         salida.append(nueva)
     return salida
@@ -81,6 +83,9 @@ class PestanaEvolucion:
             f"Meses del periodo: {payload['texto_meses']}. Comparativo {tipo_comp.lower()} {anio} con los meses cargados "
             "(los subperiodos sin todos sus meses figuran como 'Incompleto'). Importes = suma de los meses; costo unitario "
             "y rentabilidad = sobre los totales."))
+        app._tree_headings=getattr(app,'_tree_headings',{})
+        for clave in ('evo_mensual','evo_comparativo'):
+            app._tree_headings[clave]={'margen_bruto_pct':'Margen bruto %'}
         app.populate_tree("evo_mensual", formatear(payload.get("mensual", [])))
         app.populate_tree("evo_comparativo", formatear(self.comparativo))
         app.populate_tree("evo_kardex", formatear(payload.get("kardex", [])))
@@ -95,12 +100,12 @@ class PestanaEvolucion:
         ax1, ax2, ax3 = figura.subplots(1, 3)
         etiquetas = [ap.nombre_mes(f["anio"], f["num_mes"], corto=True) for f in mensual]
         x = list(range(len(mensual)))
-        app.style_dashboard_axis(ax1, "Ventas, costo total y margen operativo")
+        app.style_dashboard_axis(ax1, "Ventas, costo total y margen bruto")
         ancho = 0.27
         ax1.bar([i - ancho for i in x], [f["ventas_netas_soles"] for f in mensual], ancho, color="#D97706", label="Ventas")
         ax1.bar(x, [f["costo_total_ot"] for f in mensual], ancho, color="#1D4ED8", label="Costo total")
         ax1.bar([i + ancho for i in x], [f["margen_operativo"] for f in mensual], ancho,
-                color=["#DC2626" if f["margen_operativo"] < 0 else "#059669" for f in mensual], label="Margen operativo")
+                color=["#DC2626" if f["margen_operativo"] < 0 else "#059669" for f in mensual], label="Margen bruto")
         ax1.axhline(0, color="#334155", linewidth=0.8)
         todos = [f[c] for f in mensual for c in ("ventas_netas_soles", "costo_total_ot", "margen_operativo")]
         if todos:
@@ -108,7 +113,7 @@ class PestanaEvolucion:
             ax1.set_ylim(minimo - (maximo - minimo) * 0.05, maximo + (maximo - minimo) * 0.25)
         ax1.set_xticks(x, etiquetas, rotation=45 if len(x) > 6 else 0)
         ax1.legend(fontsize=8, frameon=False, loc="upper left", ncols=3)
-        app.style_dashboard_axis(ax2, "Rentabilidad operativa por mes")
+        app.style_dashboard_axis(ax2, "Margen bruto porcentual por mes")
         valores = [f["rentabilidad_operativa"] * 100 for f in mensual]
         self._barras(ax2, etiquetas, valores, "#0891B2")
         app.style_dashboard_axis(ax3, "Rentabilidad por subperiodo")

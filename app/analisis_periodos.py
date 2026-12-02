@@ -18,7 +18,7 @@ Consolidacion de varios meses:
 
 - Importes (soles, cantidades) ............ suma de los meses.
 - Costo unitario OT ....................... costo total / cantidad producida del rango.
-- Rentabilidad operativa .................. margen operativo / ventas netas del rango.
+- Margen bruto porcentual .................. margen bruto / ventas netas del rango.
 - Peso AC-OT efectivo ..................... costo asignado a la OT / costo de la actividad.
 - Las OT de cada mes se agrupan por producto (codigo_producto): la OT del rango es
   la suma de las OT mensuales de ese producto.
@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -229,6 +229,7 @@ class PeriodoProcesado:
     ventas: float
     costo_total: float
     margen_operativo: float
+    advertencias: list[str] = field(default_factory=list)
 
     @property
     def rentabilidad(self) -> float:
@@ -240,10 +241,10 @@ class PeriodoProcesado:
 
 
 def _filas(conn, tabla: str, where: str = "", params: tuple = ()) -> list[dict]:
-    try:
-        return [dict(r) for r in conn.execute(f"SELECT * FROM {quote_identifier(tabla)} {where} ORDER BY rowid", params)]
-    except Exception:
-        return []
+    # Una vista no tiene rowid: mantener el orden de su maestro fisico al guardar cada mes.
+    orden = ('(SELECT rowid FROM objetos_costo o WHERE o.objeto_costo_id=ordenes_trabajo.objeto_costo_id)'
+             if tabla == 'ordenes_trabajo' else 'rowid')
+    return [dict(r) for r in conn.execute(f"SELECT * FROM {quote_identifier(tabla)} {where} ORDER BY {orden}", params)]
 
 
 def volcar_resultados(conn) -> dict[str, list[dict]]:
@@ -273,6 +274,7 @@ def volcar_datos(conn) -> dict[str, list[dict]]:
         for fila in filas:
             fila.pop("batch_id", None)
         salida[tabla] = filas
+    salida["incidencias_importacion"] = _filas(conn, "import_errors")
     return salida
 
 
@@ -296,6 +298,15 @@ def guardar_mes(destino_db: str | Path, datos: dict, resultados: dict, archivo: 
     ventas, costo, margen = _resumen(resultados)
     with db_session(destino_db) as dst:
         asegurar_tablas(dst)
+        contexto = _contexto_datos(datos)
+        for fila in dst.execute("SELECT anio, mes, filas_json FROM mp_datos WHERE tabla = 'empresas'").fetchall():
+            existentes = {"empresas": json.loads(fila["filas_json"] or "[]")}
+            modelos = dst.execute("SELECT filas_json FROM mp_datos WHERE anio = ? AND mes = ? AND tabla = 'modelos_costeo'",
+                                  (fila["anio"], fila["mes"])).fetchone()
+            existentes["modelos_costeo"] = json.loads(modelos[0] or "[]") if modelos else []
+            if _contexto_datos(existentes) != contexto:
+                raise ValueError("El archivo pertenece a otra empresa o modelo de costeo. No se reemplazaron los meses "
+                                 "cargados. Use una base o sesion independiente para ese contexto.")
         reemplazado = dst.execute("SELECT 1 FROM mp_periodos WHERE anio = ? AND mes = ?", (anio, mes)).fetchone() is not None
         for tabla in ("mp_periodos", "mp_datos", "mp_resultados", "sim_ajustes"):
             dst.execute(f"DELETE FROM {tabla} WHERE anio = ? AND mes = ?", (anio, mes))
@@ -311,8 +322,20 @@ def guardar_mes(destino_db: str | Path, datos: dict, resultados: dict, archivo: 
                         [(anio, mes, t, json.dumps(f, ensure_ascii=False, default=str)) for t, f in datos.items()])
         dst.executemany("INSERT INTO mp_resultados (anio, mes, tabla, filas_json) VALUES (?, ?, ?, ?)",
                         [(anio, mes, t, json.dumps(f, ensure_ascii=False, default=str)) for t, f in resultados.items()])
+    avisos = [f["message"] for f in datos.get("incidencias_importacion", []) if f.get("severity") == "ADVERTENCIA"]
     return PeriodoProcesado(anio, mes, str(periodo.get("periodo_id")), str(periodo.get("periodo")), str(archivo),
-                            origen, reemplazado, ventas, costo, margen)
+                            origen, reemplazado, ventas, costo, margen, avisos)
+
+
+def _contexto_datos(datos: dict) -> tuple:
+    """La sesion actual trabaja una empresa y un modelo; nunca los mezcla o reemplaza implicitamente."""
+    empresas = tuple(sorted((str(f.get("empresa_id") or ""), str(f.get("nombre_empresa") or "").strip().casefold())
+                            for f in datos.get("empresas", [])))
+    modelos = tuple(sorted((str(f.get("modelo_id") or ""), str(f.get("nombre_modelo") or "").strip().casefold())
+                           for f in datos.get("modelos_costeo", [])))
+    if not empresas or not modelos:
+        raise ValueError("El mes debe identificar su empresa y modelo antes de guardarse.")
+    return empresas, modelos
 
 
 def guardar_resultados(origen_db: str | Path, destino_db: str | Path, archivo: str = "", origen: str = "Excel") -> PeriodoProcesado:
@@ -329,6 +352,7 @@ def procesar_excel(excel_path: str | Path, db_path: str | Path) -> PeriodoProces
     from .importers import import_excel_to_sqlite
 
     excel_path = Path(excel_path)
+    initialize_database(db_path)
     leer_periodo_excel(excel_path)  # identifica el mes y rechaza periodos no mensuales antes de importar
     with tempfile.TemporaryDirectory(prefix="abc_periodo_") as tmp:
         base = Path(tmp) / "periodo.sqlite"
@@ -470,15 +494,17 @@ def ajustes_motor(db_path: str | Path, anio: int, mes: int) -> list[dict]:
 def cargar_datos_en_base(conn, datos: dict[str, list[dict]]) -> None:
     """Reemplaza las tablas importadas de ``conn`` por los datos dados (rowid = posicion + 1)."""
     for tabla in TABLAS_IMPORTADAS:
-        conn.execute(f"DELETE FROM {quote_identifier(tabla)}")
+        if tabla != 'ordenes_trabajo':
+            conn.execute(f"DELETE FROM {quote_identifier(tabla)}")
         filas = datos.get(tabla) or []
         if not filas:
             continue
         columnas = [c for c in table_columns(conn, tabla) if c != "batch_id"]
         usadas = [c for c in columnas if any(c in f for f in filas)]
-        sql = (f"INSERT INTO {quote_identifier(tabla)} (rowid, {', '.join(quote_identifier(c) for c in usadas)}) "
-               f"VALUES (?, {', '.join('?' for _ in usadas)})")
-        conn.executemany(sql, [(i + 1, *[f.get(c) for c in usadas]) for i, f in enumerate(filas)])
+        prefijo = '' if tabla == 'ordenes_trabajo' else 'rowid, '
+        marcadores = ', '.join('?' for _ in range(len(usadas) + (0 if tabla == 'ordenes_trabajo' else 1)))
+        sql = f"INSERT INTO {quote_identifier(tabla)} ({prefijo}{', '.join(quote_identifier(c) for c in usadas)}) VALUES ({marcadores})"
+        conn.executemany(sql, [tuple(([i+1] if tabla != 'ordenes_trabajo' else [])+[f.get(c) for c in usadas]) for i,f in enumerate(filas)])
 
 
 def preparar_mes_en_base(db_path: str | Path, anio: int, mes: int, base_trabajo: str | Path | None = None) -> None:
@@ -524,7 +550,7 @@ def resultados_meses(db_path: str | Path, meses: list[tuple[int, int]], simulado
 # --------------------------------------------------------------------------- consolidacion
 CAMPOS_HOJA = ["cantidad_producida", "cmd_ot", "mod_ot", "otros_recursos_ot", "costo_produccion_ot", "costo_soporte_ot",
                "csd_ot", "costo_total_ot"]
-CAMPOS_ESTADO = ["ventas_netas_soles", "materia_prima_directa", "costos_conversion", "margen_bruto", "procesos_soporte",
+CAMPOS_ESTADO = ["ventas_netas_soles", "materia_prima_directa", "costos_conversion", "csd_ot", "margen_bruto", "procesos_soporte",
                  "margen_operativo"]
 CAMPOS_ACTIVIDAD = ["costo_mod_ac", "costo_otros_recursos_ac", "costo_conversion_ac", "costo_soporte_ac", "costo_total_ac"]
 
@@ -703,8 +729,8 @@ def analizar(db_path: str | Path, meses: list[tuple[int, int]], tipo: str = "Men
                 "objeto_costo_id": prod, "codigo_producto": prod}
         fila.update({c: s.get(c, 0.0) for c in CAMPOS_ESTADO})
         fila["rentabilidad_operativa"] = _div(s.get("margen_operativo", 0.0), s.get("ventas_netas_soles", 0.0))
-        fila["formula"] = ("Suma de los meses; margen_bruto = ventas - MPD - conversion; margen_operativo = margen_bruto - "
-                           "soporte; rentabilidad = margen_operativo / ventas del rango")
+        fila["formula"] = ("Suma de los meses; margen_bruto = ventas - MPD - conversion - CSD - soporte; "
+                           "margen bruto porcentual = margen_bruto / ventas del rango")
         fila["fuente"] = fuente
         fila["observacion"] = f"Consolidado de {len(g.meses)} mes(es).{nota}"
         estado.append(fila)
@@ -802,7 +828,7 @@ def _alertas(payload: dict) -> list[dict]:
     if estado:
         bajo = min(estado, key=lambda f: f["rentabilidad_operativa"])
         alertas.append({"tipo": "Rentabilidad", "severidad": "Alta",
-                        "mensaje": f"El objeto de costo con menor rentabilidad operativa del periodo es la {bajo['codigo_ot']} "
+                        "mensaje": f"El objeto de costo con menor margen bruto porcentual del periodo es la {bajo['codigo_ot']} "
                                    f"({bajo['codigo_producto']}).",
                         "valor_referencia": bajo["rentabilidad_operativa"],
                         "observacion": "Evaluar precio, mezcla de costos y actividades de mayor peso."})
@@ -810,10 +836,10 @@ def _alertas(payload: dict) -> list[dict]:
     negativos = [f for f in mensual if f["margen_operativo"] < 0]
     if negativos:
         alertas.append({"tipo": "Meses con perdida", "severidad": "Alta",
-                        "mensaje": f"{len(negativos)} de {len(mensual)} meses con margen operativo negativo: "
+                        "mensaje": f"{len(negativos)} de {len(mensual)} meses con margen bruto negativo: "
                                    + ", ".join(f["mes"] for f in negativos) + ".",
                         "valor_referencia": sum(f["margen_operativo"] for f in negativos),
-                        "observacion": "Suma del margen operativo de esos meses."})
+                        "observacion": "Suma del margen bruto de esos meses."})
     if len(mensual) > 1:
         mejor = max(mensual, key=lambda f: f["rentabilidad_operativa"])
         peor = min(mensual, key=lambda f: f["rentabilidad_operativa"])
@@ -821,7 +847,7 @@ def _alertas(payload: dict) -> list[dict]:
                         "mensaje": f"Mejor mes: {mejor['mes']} ({mejor['rentabilidad_operativa'] * 100:,.2f}%); "
                                    f"peor mes: {peor['mes']} ({peor['rentabilidad_operativa'] * 100:,.2f}%).",
                         "valor_referencia": mejor["rentabilidad_operativa"] - peor["rentabilidad_operativa"],
-                        "observacion": "Diferencia de rentabilidad operativa entre el mejor y el peor mes."})
+                        "observacion": "Diferencia de margen bruto porcentual entre el mejor y el peor mes."})
     if payload.get("meses_faltantes"):
         alertas.append({"tipo": "Datos incompletos", "severidad": "Alta",
                         "mensaje": "Periodo incompleto: faltan " + ", ".join(nombre_mes(a, m) for a, m in payload["meses_faltantes"])
@@ -936,6 +962,7 @@ AGREGADOS = {
 def consolidar_tabla(tabla: str, resultados: dict, meses: list[tuple[int, int]]) -> list[dict]:
     """Agrega una tabla calculada de varios meses (las OT mensuales se agrupan por producto)."""
     claves, sumas, razones = AGREGADOS[tabla]
+    sumas = sumas + ["base_calculada_soles", "ajuste_simulacion_soles"]
     grupos: dict[tuple, dict] = {}
     conteo: dict[tuple, int] = {}
     promedios: dict[tuple, dict[str, list[float]]] = {}
@@ -987,6 +1014,9 @@ def consolidar_en_base(db_path: str | Path, payload: dict, resultados: dict, bas
     with db_session(base_trabajo or db_path) as conn:
         clear_calculated_tables(conn)
         run_id = start_calculation_run(conn, "MODELO_1", f"Consolidado {payload.get('titulo')} ({len(meses)} meses)")
+        conn.execute("INSERT INTO calculation_context (run_id, titulo, resultados_json) VALUES (?, ?, ?)",
+                     (run_id, payload.get("titulo"), json.dumps(
+                         [{"anio": a, "mes": m, "tablas": resultados[(a, m)]} for a, m in meses], ensure_ascii=False)))
         for tabla in AGREGADOS:
             filas = consolidar_tabla(tabla, resultados, meses)
             if tabla == "hoja_costos_ot":

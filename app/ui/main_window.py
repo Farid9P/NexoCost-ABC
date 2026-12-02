@@ -35,6 +35,9 @@ from .pagina import agregar_pagina
 from .periodos_tab import PestanaEvolucion
 from .simulacion import SimulacionMixin
 from .visor_imagen import VisorImagen
+from .modelo_tab import ModeloTab
+from .etiquetas import etiqueta_campo
+from ..costing_views import datos_publicos, estado_publico
 
 
 IMPORTED_TABLES = [
@@ -42,14 +45,11 @@ IMPORTED_TABLES = [
     "Periodo",
     "modelos_costeo",
     "objetos_costo",
-    "ordenes_trabajo",
     "Personal_directos",
     "servicios_directos",
-    "Costo_Indirectos",
+    "costos_indirectos_unificados",
     "actividades",
-    "inductores",
-    "ec_ac_inductores",
-    "soporte_cc_ing_inductores",
+    "inductores_unificados",
     "ac_ot_pesos_produccion",
     "ac_ot_pesos_soporte",
     "ventas",
@@ -68,6 +68,11 @@ INDIRECT_COST_TABLES = [
 ]
 
 KARDEX_VIEW = "kardex_compras"
+TABLE_LABELS = dict(zip(
+    ['Empresa','Periodo','Modelo de costeo','Objetos de costo','Personal directo / MOD','Servicios directos',
+     'Costos indirectos','Actividades','Inductores CI → AC','Pesos AC → OC: produccion','Pesos AC → OC: soporte',
+     'Ventas','Compras y consumos','Kardex valorizado','Reglas de calculo','Fuentes','Diccionario'], IMPORTED_TABLES))
+IMPORTED_TABLES = list(TABLE_LABELS)
 KARDEX_COLUMNS = [
     ("descripcion", "Descripción"), ("fecha", "Fecha"), ("detalle", "Detalle"), ("ing_cantidad", "Ingresos: cantidad"), ("ing_cto_unit", "Ingresos: cto unit S/"),
     ("ing_cto_total", "Ingresos: cto total S/"), ("sal_cantidad", "Salidas: cantidad"),
@@ -140,6 +145,14 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
     def _configure_style(self) -> None:
         style = ttk.Style(self)
         style.theme_use("clam")
+        self.configure(background='#EFF6FF')
+        style.configure('.',background='#EFF6FF',foreground='#16324F',font=('Segoe UI',10))
+        style.configure('TFrame',background='#EFF6FF')
+        style.configure('TLabelframe',background='#FFFFFF',bordercolor='#BFDBFE')
+        style.configure('Treeview',background='#FFFFFF',fieldbackground='#FFFFFF',rowheight=29)
+        style.configure('Treeview.Heading',background='#0F766E',foreground='#FFFFFF',padding=8)
+        style.map('Treeview',background=[('selected','#DBEAFE')],foreground=[('selected','#123454')])
+        style.configure('TButton',background='#CCFBF1',foreground='#115E59')
         style.configure("TButton", padding=6)
         style.configure("Title.TLabel", font=("Segoe UI", 16, "bold"), foreground="#1F4D78")
         style.configure("Subtitle.TLabel", font=("Segoe UI", 10), foreground="#334155")
@@ -189,14 +202,14 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         self.header_frame = ttk.Frame(root)
         self.header_frame.pack(fill=tk.X)
         self.header_frame.columnconfigure(0, weight=1)
-        ttk.Label(self.header_frame, text="Sistema Informatico de Costos ABC - Frenosa", style="Title.TLabel").grid(
+        ttk.Label(self.header_frame, text="Sistema de Costos Basado en Actividades", style="Title.TLabel").grid(
             row=0,
             column=0,
             sticky=tk.W,
         )
         ttk.Label(
             self.header_frame,
-            text="Modelo ABC por Ordenes de Trabajo | Datos importados, calculos generados y reportes exportados.",
+            text="Modelo ABC por Objetos de Costo | Datos importados, calculos generados y reportes exportados.",
             style="Subtitle.TLabel",
         ).grid(row=1, column=0, sticky=tk.W, pady=(2, 8))
         self.back_home_button = ttk.Button(
@@ -207,18 +220,32 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         self.back_home_button.grid(row=0, column=2, rowspan=2, sticky=tk.E, padx=(8, 0))
         self.back_home_button.grid_remove()
         self._build_sim_header(self.header_frame)
+        nav = ttk.Frame(root)
+        nav.pack(fill=tk.X,pady=(0,8))
+        ttk.Label(nav,text='Ir al modulo:').pack(side=tk.LEFT,padx=(0,8))
+        self.navegacion = ttk.Combobox(nav,state='readonly',width=40,values=['Pantalla inicial'])
+        self.navegacion.pack(side=tk.LEFT)
+        self.navegacion.set('Pantalla inicial')
+        def ir_modulo(_e):
+            nombre=self.navegacion.get()
+            if nombre=='Pantalla inicial':self.show_home_screen()
+            else:
+                if not self.calculo_ejecutado:
+                    self.navegacion.set('Pantalla inicial')
+                    return
+                self.show_modules_screen()
+                for t,n in self.module_tabs:
+                    if n==nombre:self.notebook.select(t);break
+        self.navegacion.bind('<<ComboboxSelected>>',ir_modulo)
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill=tk.BOTH, expand=True)
+        self.notebook.bind('<<NotebookTabChanged>>', self.sincronizar_navegacion)
         self._build_sim_banner(root, self.notebook)
 
         self.home_tab = self._build_home_tab()
         self._build_data_tab()
-        self._build_table_tab("Proceso 1 EC-AC", "proceso1")
-        self._build_table_tab("Proceso 2 AC-OT (Produccion)", "proceso2_produccion", "Proceso 2 Produccion")
-        self._build_table_tab("Proceso 2 AC-OT (Soporte)", "proceso2_soporte", "Proceso 2 Soporte")
-        self._build_table_tab("Hoja de costos OT", "hoja", "Hoja de costos")
-        self._build_table_tab("Estado de resultados", "estado")
+        self.modelo_tab = ModeloTab(self)
         self._build_dashboard_tab()
         self.evolucion_tab = PestanaEvolucion(self, self.notebook)
         self._build_improvement_proposal_tab()
@@ -236,7 +263,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         # Pantalla inicial desplazable: el grafico del modelo conserva un tamano legible.
         tab.rowconfigure(0, weight=1)
         tab.columnconfigure(0, weight=1)
-        home_canvas = tk.Canvas(tab, highlightthickness=0, bg="#DCDAD5")
+        home_canvas = tk.Canvas(tab, highlightthickness=0, bg="#EFF6FF")
         home_scroll = ttk.Scrollbar(tab, orient=tk.VERTICAL, command=home_canvas.yview, style="Tabla.Vertical.TScrollbar")
         home_canvas.configure(yscrollcommand=home_scroll.set)
         home_canvas.grid(row=0, column=0, sticky="nsew")
@@ -345,40 +372,46 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         info.pack(anchor=tk.W, fill=tk.X, pady=(6, 0))
         info.bind("<Configure>", lambda event: info.configure(wraplength=max(400, event.width - 10)))
 
-        panel = ttk.PanedWindow(tab, orient=tk.VERTICAL)
-        panel.pack(fill=tk.BOTH, expand=True)
-        arriba = ttk.Frame(panel)
-        abajo = ttk.LabelFrame(panel, text="Detalle del registro seleccionado (todos los campos)", padding=6,
-                               style="Section.TLabelframe")
-        panel.add(arriba, weight=5)
-        panel.add(abajo, weight=1)
-        tree = self._make_tree(arriba)
-        self.trees["datos"] = tree
-        tree.bind("<<TreeviewSelect>>", lambda _event: self.show_selected_record_detail())
-        abajo.rowconfigure(0, weight=1)
-        abajo.columnconfigure(0, weight=1)
-        self.datos_detail_text = tk.Text(abajo, height=4, wrap=tk.WORD, bg="#FFFFFF", fg="#0F172A",
-                                         font=("Segoe UI", 9), state=tk.DISABLED)
-        detail_scroll = ttk.Scrollbar(abajo, orient=tk.VERTICAL, command=self.datos_detail_text.yview,
-                                      style="Tabla.Vertical.TScrollbar")
-        self.datos_detail_text.configure(yscrollcommand=detail_scroll.set)
-        self.datos_detail_text.grid(row=0, column=0, sticky="nsew")
-        detail_scroll.grid(row=0, column=1, sticky="ns")
+        tabla = ttk.Frame(tab, height=560)
+        tabla.pack(fill=tk.BOTH, expand=True)
+        self.trees["datos"] = self._make_tree(tabla)
 
-    def show_selected_record_detail(self) -> None:
-        tree = self.trees.get("datos")
-        if tree is None or not hasattr(self, "datos_detail_text"):
+    def show_record_detail(self, key: str, row: dict) -> None:
+        window = tk.Toplevel(self)
+        window.title("Detalle del registro")
+        window.geometry("820x580")
+        window.minsize(580, 360)
+        window.transient(self)
+        frame = ttk.Frame(window, padding=16)
+        frame.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(frame, text="Detalle del registro", style="Title.TLabel").pack(anchor=tk.W, pady=(0,12))
+        body = ttk.Frame(frame)
+        body.pack(fill=tk.BOTH, expand=True)
+        text = tk.Text(body, wrap=tk.WORD, padx=12, pady=10, bg="#FFFFFF", fg="#0F172A", font=("Segoe UI", 10))
+        scroll = ttk.Scrollbar(body, command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        headings = getattr(self, "_tree_headings", {}).get(key, {})
+        for field, value in row.items():
+            if str(field).startswith('_'):
+                continue
+            text.insert(tk.END, headings.get(field, etiqueta_campo(field)) + "\n", "campo")
+            text.insert(tk.END, ("Sin dato" if value is None else str(value)) + "\n\n")
+        text.tag_configure("campo", foreground="#0369A1", font=("Segoe UI", 10, "bold"))
+        text.configure(state=tk.DISABLED)
+        ttk.Button(frame, text="Cerrar", command=window.destroy).pack(anchor=tk.E, pady=(12,0))
+
+    def open_record_detail_from_event(self, key: str, event) -> None:
+        tree = self.trees[key]
+        if tree.identify("region", event.x, event.y) != "cell":
             return
-        selected = tree.selection()
-        row = self.tree_row_data.get("datos", {}).get(selected[0]) if selected else None
-        nombres = getattr(self, "_tree_headings", {}).get("datos", {})
-        text = "" if not row else "\n".join(
-            f"{nombres.get(key, key)}: {'' if value is None else value}" for key, value in row.items()
-        )
-        self.datos_detail_text.configure(state=tk.NORMAL)
-        self.datos_detail_text.delete("1.0", tk.END)
-        self.datos_detail_text.insert("1.0", text or "Seleccione una fila para ver todos sus campos.")
-        self.datos_detail_text.configure(state=tk.DISABLED)
+        column = tree.identify_column(event.x)
+        if not column or tree['columns'][int(column[1:])-1] != 'ver_detalles':
+            return
+        row = self.tree_row_data.get(key, {}).get(tree.identify_row(event.y))
+        if row:
+            self.show_record_detail(key, row)
 
     def _build_table_tab(self, title: str, key: str, tab_title: str | None = None) -> None:
         pagina, tab = agregar_pagina(self.notebook, tab_title or title, min_alto=620)
@@ -442,7 +475,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         ).grid(row=0, column=0, sticky="w")
         self.dashboard_period_label = tk.Label(
             header,
-            text="Frenosa | Modelo ABC por Ordenes de Trabajo",
+            text="Modelo ABC por Objetos de Costo | Empresa y periodo importados",
             bg="#0F172A",
             fg="#CBD5E1",
             font=("Segoe UI", 9),
@@ -463,10 +496,10 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         kpi_frame.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         for index, (key, title, accent, caption) in enumerate(
             [
-                ("total_cost", "Costo total OT", "#2563EB", "Costo acumulado"),
+                ("total_cost", "Costo total OC", "#2563EB", "Costo acumulado"),
                 ("avg_unit", "Costo unitario prom.", "#0F766E", "Promedio por unidad"),
                 ("sales", "Ventas netas", "#D97706", "Ingreso total"),
-                ("margin", "Rentabilidad prom.", "#7C3AED", "Margen operativo"),
+                ("margin", "Rentabilidad prom.", "#7C3AED", "Margen bruto"),
             ]
         ):
             self.create_dashboard_kpi(kpi_frame, index, key, title, accent, caption)
@@ -644,7 +677,6 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             return
         image_name = {
             "MODELO_1": "modelo1.png",
-            "MODELO_2": "modelo2.png",
         }.get(model_code or "")
         path = IMAGES_MODELS_DIR / image_name if image_name else None
         if path is None or not path.exists():
@@ -677,7 +709,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             self.indirect_cost_frame.pack_forget()
         if not hasattr(self, "kardex_item_frame"):
             return
-        if self.table_var.get() == KARDEX_VIEW:
+        if self.selected_imported_table_name() == KARDEX_VIEW:
             if not self.kardex_item_frame.winfo_ismapped():
                 pack_options = {"side": tk.LEFT, "padx": (0, 8)}
                 if hasattr(self, "refresh_table_button"):
@@ -687,6 +719,8 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             self.kardex_item_frame.pack_forget()
 
     def selected_imported_table_name(self) -> str:
+        if self.table_var.get() in TABLE_LABELS:
+            return TABLE_LABELS[self.table_var.get()]
         if self.table_var.get() == "Costo_Indirectos":
             return self.indirect_cost_table_var.get()
         if self.table_var.get() == "Periodo":
@@ -696,42 +730,61 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
     def load_kardex_view(self, conn) -> list[dict]:
         items = kardex_desde_base(conn)
         etiquetas = [f"{item.item_codigo} - {item.item_descripcion}" for item in items]
-        self.kardex_item_combo.configure(values=etiquetas)
+        opciones = ['Todos los materiales'] + etiquetas
+        self.kardex_item_combo.configure(values=opciones)
         if not items:
-            self.datos_info_var.set("No hay hoja Compras importada: es la fuente del CMD (kardex de materiales directos).")
+            self.datos_info_var.set('No hay movimientos de materiales en Compras.')
             return []
-        if self.kardex_item_var.get() not in etiquetas:
-            self.kardex_item_var.set(etiquetas[0])
-        item = items[etiquetas.index(self.kardex_item_var.get())]
-        estado = "cuadra" if item.cuadra else "NO cuadra"
-        avisos = f" | Advertencias: {len(item.avisos)}" if item.avisos else ""
-        conc = None if self.es_multimes() else next((c for c in conciliacion_cmd(conn, [item])), None)
-        texto_cmd = ""
-        if self.es_multimes():
-            texto_cmd = (f" | Salidas del mes (CMD del mes): {item.salidas_cantidad:,.2f} {item.unidad} "
-                         f"S/ {item.salidas_total:,.2f}")
-        if conc:
-            texto_cmd = (
-                f" | Salidas a {conc['codigo_ot']}: {conc['salida_cantidad']:,.2f} {item.unidad} S/ {conc['salida_soles']:,.2f}"
-                f" = CMD de la hoja de costos S/ {conc['cmd_soles']:,.2f} ({'coincide' if conc['cuadra'] else 'NO coincide'})"
-            )
+        if self.kardex_item_var.get() not in opciones:
+            self.kardex_item_var.set(opciones[0])
+        seleccion = self.kardex_item_var.get()
+        elegidos = items if seleccion == opciones[0] else [items[etiquetas.index(seleccion)]]
+        fuentes = {r['compra_id']:dict(r) for r in conn.execute('SELECT rowid AS _fila,* FROM compras')}
+        rows = []
+        for item in elegidos:
+            visibles = filas_para_tabla(item)
+            for movimiento, visible in zip(item.filas, visibles):
+                origen = fuentes[movimiento.compra_id]
+                campos = {'cantidad':'cantidad'}
+                entradas = {'cantidad':origen['cantidad'], 'precio_unitario_con_igv':None,
+                            'igv_pct':None, 'flete_soles':None, 'importe_soles':None}
+                if movimiento.tipo == 'Saldo inicial':
+                    campos['importe_soles']='importe_soles'
+                    entradas['importe_soles']=origen.get('importe_soles') or 0.0
+                elif movimiento.tipo in ('Compra','Devolucion a proveedor'):
+                    for col in ('precio_unitario_con_igv','igv_pct'):
+                        campos[col]=col
+                        entradas[col]=origen.get(col) if origen.get(col) is not None else (0.18 if col=='igv_pct' else 0.0)
+                    if movimiento.tipo == 'Compra':
+                        campos['flete_soles']='flete_soles'
+                        entradas['flete_soles']=origen.get('flete_soles') or 0.0
+                rows.append({'Material':item.item_descripcion,'descripcion':visible['descripcion'],'fecha':visible['fecha'],
+                             **entradas,**visible,'_tabla':'compras','_fila':origen['_fila'],
+                             '_registro':origen,'_campos':campos})
+            rows.append({'Material':item.item_descripcion, **visibles[-1]})
+        avisos = [aviso for item in elegidos for aviso in item.avisos]
         self.datos_info_var.set(
-            f"Kardex por PROMEDIO PONDERADO — {item.item_codigo} {item.item_descripcion} | Almacén: {item.almacen} | "
-            f"Saldo inicial {item.saldo_inicial_cantidad:,.2f} {item.unidad} S/ {item.saldo_inicial_total:,.2f} | "
-            f"Saldo final {item.saldo_final_cantidad:,.2f} {item.unidad} S/ {item.saldo_final_total:,.2f} | "
-            f"Comprobación: {estado}{texto_cmd}{avisos}"
-        )
-        self._tree_headings = getattr(self, "_tree_headings", {})
-        self._tree_headings["datos"] = dict(KARDEX_COLUMNS)
-        return filas_para_tabla(item)
+            f'Kardex promedio ponderado del mes: {self.mes_visible_var.get()} | {len(elegidos)} material(es). '
+            'Las columnas Entrada se pueden simular con clic; ingresos, salidas y saldos los calcula la aplicacion. '
+            'Use Ejecutar nuevos calculos para actualizar los costos.'
+            + (' Avisos: ' + '; '.join(avisos) if avisos else ''))
+        self._tree_headings['datos'] = {**dict(KARDEX_COLUMNS),
+            'cantidad':'Entrada: cantidad', 'precio_unitario_con_igv':'Entrada: precio con IGV S/',
+            'igv_pct':'Entrada: IGV (0.18 = 18%)', 'flete_soles':'Entrada: flete S/',
+            'importe_soles':'Entrada: saldo inicial S/'}
+        return rows
 
     def load_selected_imported_table(self) -> None:
+        self.update_indirect_cost_selector()
         table = self.selected_imported_table_name()
         self._tree_headings = getattr(self, "_tree_headings", {})
         self._tree_headings["datos"] = {}
         try:
             with db_session(self.db_path) as conn:
-                if table == KARDEX_VIEW:
+                publicos = datos_publicos(conn,table)
+                if publicos is not None:
+                    rows = publicos
+                elif table == KARDEX_VIEW:
                     rows = self.load_kardex_view(conn)
                 elif table == "periodo":
                     if self.active_period is None:
@@ -752,12 +805,11 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
                 mes = f" | Mes: {self.mes_visible_var.get()}" if self.mes_visible_var.get() else ""
                 self.datos_info_var.set(
                     f"{table}: {len(rows)} filas · {columnas} columnas{mes}. Celdas con lapiz (✎): clic para simular otro valor. "
-                    "Barra horizontal o Shift + rueda para desplazarse; seleccione una fila para ver todos sus campos abajo."
+                    "Barra horizontal o Shift + rueda para desplazarse; use el ojo de Ver detalles para consultar todos los campos."
                 )
             if hasattr(self, "preparar_marcadores"):
                 self.preparar_marcadores()
             self.populate_tree("datos", rows)
-            self.show_selected_record_detail()
         except Exception as exc:
             self.status_text.set(f"No se pudo cargar {table}: {exc}")
 
@@ -805,7 +857,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
                 "estado": """
                     SELECT e.run_id, e.ot_id, COALESCE(ot.codigo_ot, hc.codigo_ot) AS codigo_ot, e.objeto_costo_id,
                            e.codigo_producto,
-                           e.ventas_netas_soles, e.materia_prima_directa, e.costos_conversion, e.margen_bruto,
+                           e.ventas_netas_soles, e.materia_prima_directa, e.costos_conversion, e.csd_ot, e.margen_bruto,
                            e.procesos_soporte, e.margen_operativo, e.rentabilidad_operativa,
                            e.formula, e.fuente, e.observacion
                     FROM estado_resultados_ot e
@@ -823,6 +875,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         self.refresh_outputs()
         if hasattr(self, "evolucion_tab"):
             self.evolucion_tab.refrescar()
+        self.modelo_tab.refrescar()
 
     def reset_model_selector(self) -> None:
         self.model_statuses = []
@@ -850,6 +903,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             self.notebook.hide(tab)
 
     def show_modules_screen(self) -> None:
+        self.navegacion.configure(values=['Pantalla inicial']+[n for _,n in self.module_tabs])
         for tab, title in self.module_tabs:
             self.notebook.add(tab, text=title)
         if hasattr(self, "back_home_button"):
@@ -858,14 +912,24 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         self.notebook.hide(self.home_tab)
         if self.module_tabs:
             self.notebook.select(self.module_tabs[0][0])
+        self.sincronizar_navegacion()
 
     def show_home_screen(self) -> None:
+        if hasattr(self,'modelo_tab'):
+            for ventana in self.modelo_tab.detalles.values():
+                ventana.withdraw()
         self.notebook.add(self.home_tab, text="Pantalla inicial")
         if hasattr(self, "back_home_button"):
             self.back_home_button.grid_remove()
         self.mostrar_controles_simulacion(False)
         self.hide_module_tabs()
         self.notebook.select(self.home_tab)
+        self.sincronizar_navegacion()
+
+    def sincronizar_navegacion(self, _event=None) -> None:
+        seleccionado = self.notebook.select()
+        if seleccionado:
+            self.navegacion.set(self.notebook.tab(seleccionado, 'text'))
 
     def show_dashboard_tab(self) -> None:
         for tab, title in self.module_tabs:
@@ -874,6 +938,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
                 return
 
     def populate_tree(self, key: str, rows: list[dict]) -> None:
+        if key == 'estado': rows = estado_publico(rows)
         tree = self.trees.get(key)
         if tree is None:
             return
@@ -885,21 +950,30 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             tree.column("mensaje", width=420)
             tree.insert("", tk.END, values=["Sin datos para mostrar."])
             return
+        if not getattr(tree, '_detalles_vinculados', False):
+            tree.bind('<ButtonRelease-1>', lambda e,k=key:self.open_record_detail_from_event(k,e), add='+')
+            tree._detalles_vinculados = True
         columns = [col for col in rows[0].keys() if not str(col).startswith("_")]
+        if key in ('datos','proceso1','proceso2_produccion','proceso2_soporte','hoja','estado'):
+            ocultas={'batch_id','run_id','empresa_id','periodo_id','modelo_id','fuente_cuadro','objeto_costo_id','ot_id','codigo_producto','codigo_actividad','cantidad_piezas'}
+            columns=[c for c in columns if c not in ocultas and c not in ('formula','fuente','observacion','codigo_objeto','usar_porcentaje_redondeado_pdf') and not c.startswith('redondear')]
+        columns = ["ver_detalles"] + columns
         if key in DETAIL_MODULES:
             columns = ["ver_calculos"] + columns
-        headings = getattr(self, "_tree_headings", {}).get(key, {})
+        headings = {col:etiqueta_campo(col) for col in columns} | getattr(self, "_tree_headings", {}).get(key, {})
         tree.configure(columns=columns)
         widths = self.column_widths(columns, rows, headings)
         for col in columns:
-            tree.heading(col, text="Ver calculos" if col == "ver_calculos" else headings.get(col, col))
+            tree.heading(col, text="Ver detalles" if col == "ver_detalles" else ("Ver calculos" if col == "ver_calculos" else headings[col]))
             numeric = all(self.is_number_like(row.get(col)) for row in rows[:50])
-            anchor = tk.CENTER if col == "ver_calculos" else (tk.E if numeric else tk.W)
+            anchor = tk.CENTER if col in ("ver_calculos", "ver_detalles") else (tk.E if numeric else tk.W)
             tree.column(col, width=widths[col], minwidth=60, stretch=False, anchor=anchor)
         for row in rows:
             values = []
             for col in columns:
-                if col == "ver_calculos":
+                if col == "ver_detalles":
+                    values.append("👁")
+                elif col == "ver_calculos":
                     values.append("Ver calculos")
                 else:
                     values.append(self.formato_celda(row.get(col)))
@@ -943,7 +1017,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             return {col: 150 for col in columns}
         widths = {}
         for col in columns:
-            if col == "ver_calculos":
+            if col in ("ver_calculos", "ver_detalles"):
                 widths[col] = 110
                 continue
             sample = [str(row.get(col)) for row in rows[:300] if row.get(col) not in (None, "")]
@@ -968,9 +1042,9 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
     def show_calculation_detail(self, key: str, row: dict) -> None:
         title = {
             "proceso1": "Detalle de calculos - Proceso 1 EC-AC",
-            "proceso2_produccion": "Detalle de calculos - Proceso 2 AC-OT (Produccion)",
-            "proceso2_soporte": "Detalle de calculos - Proceso 2 AC-OT (Soporte)",
-            "hoja": "Detalle de calculos - Hoja de costos OT",
+            "proceso2_produccion": "Detalle de calculos - Proceso 2 AC-OC (Produccion)",
+            "proceso2_soporte": "Detalle de calculos - Proceso 2 AC-OC (Soporte)",
+            "hoja": "Detalle de calculos - Hoja de costos OC",
             "estado": "Detalle de calculos - Estado de resultados",
         }.get(key, "Detalle de calculos")
         window = tk.Toplevel(self)
@@ -997,6 +1071,9 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         text.configure(state=tk.DISABLED)
 
     def build_calculation_detail_lines(self, key: str, row: dict) -> list[str]:
+        if key == 'estado':
+            lineas=self.build_estado_resultados_detail(row)
+            return lineas + self.lineas_desglose_mensual(key,row) if self.es_multimes() else lineas
         if self.es_multimes():
             return self.lineas_desglose_mensual(key, row)
         return self._build_calculation_detail_lines_mes(key, row)
@@ -1142,7 +1219,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         actividad_id = row.get("actividad_id")
         ot_id = row.get("ot_id")
         lines = [
-            f"OT: {ot_id} | Actividad: {row.get('codigo_actividad')} - {row.get('nombre_actividad')}",
+            f"OC: {ot_id} | Actividad: {row.get('codigo_actividad')} - {row.get('nombre_actividad')}",
             f"Ejecucion: {run_id}",
             "",
         ]
@@ -1179,10 +1256,10 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             )
         self.add_section(lines, "Resultado de la fila", detalle)
         self.add_section(lines, "Datos de entrada: AC_OT_Pesos_Produccion", peso_input)
-        self.add_section(lines, "Datos de entrada: todos los pesos de produccion de la OT", peso_inputs_ot)
+        self.add_section(lines, "Datos de entrada: todos los pesos de produccion de la OC", peso_inputs_ot)
         self.add_section(lines, "Costo de actividad de origen", actividad_total)
         self.add_section(lines, "Sumatoria para costo_produccion_ot", sumatoria)
-        self.add_section(lines, "Resultado final por OT", total_ot)
+        self.add_section(lines, "Resultado final por OC", total_ot)
 
         costo_ac = self.as_number(detalle, "costo_conversion_ac")
         peso = self.as_number(detalle, "peso_ac_ot")
@@ -1192,7 +1269,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             [
                 "ECUACIONES NUMERICAS",
                 f"costo_conversion_ot = costo_conversion_ac * peso_ac_ot = {self.format_number(costo_ac)} * {self.format_number(peso)} = {self.format_number(costo_detalle)}",
-                f"costo_produccion_ot = SUM(costo_conversion_ot de la OT) = {self.format_number(sum(self.as_number(item, 'costo_conversion_ot') for item in sumatoria))} = {self.format_number(total)}",
+                f"costo_produccion_ot = SUM(costo_conversion_ot de la OC) = {self.format_number(sum(self.as_number(item, 'costo_conversion_ot') for item in sumatoria))} = {self.format_number(total)}",
                 "",
             ]
         )
@@ -1203,7 +1280,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         actividad_id = row.get("actividad_id")
         ot_id = row.get("ot_id")
         lines = [
-            f"OT: {ot_id} | Actividad: {row.get('codigo_actividad')} - {row.get('nombre_actividad')}",
+            f"OC: {ot_id} | Actividad: {row.get('codigo_actividad')} - {row.get('nombre_actividad')}",
             f"Ejecucion: {run_id}",
             "",
         ]
@@ -1240,10 +1317,10 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             )
         self.add_section(lines, "Resultado de la fila", detalle)
         self.add_section(lines, "Datos de entrada: AC_OT_Pesos_Soporte", peso_input)
-        self.add_section(lines, "Datos de entrada: todos los pesos de soporte de la OT", peso_inputs_ot)
+        self.add_section(lines, "Datos de entrada: todos los pesos de soporte de la OC", peso_inputs_ot)
         self.add_section(lines, "Costo de soporte de actividad de origen", soporte_actividad)
         self.add_section(lines, "Sumatoria para costo_soporte_ot", sumatoria)
-        self.add_section(lines, "Resultado final por OT", total_ot)
+        self.add_section(lines, "Resultado final por OC", total_ot)
 
         costo_ac = self.as_number(detalle, "costo_soporte_ac")
         peso = self.as_number(detalle, "peso_ac_ot")
@@ -1253,7 +1330,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             [
                 "ECUACIONES NUMERICAS",
                 f"costo_soporte_ot_detalle = costo_soporte_ac * peso_ac_ot = {self.format_number(costo_ac)} * {self.format_number(peso)} = {self.format_number(costo_detalle)}",
-                f"costo_soporte_ot = SUM(costo_soporte_ot_detalle de la OT) = {self.format_number(sum(self.as_number(item, 'costo_soporte_ot') for item in sumatoria))} = {self.format_number(total)}",
+                f"costo_soporte_ot = SUM(costo_soporte_ot_detalle de la OC) = {self.format_number(sum(self.as_number(item, 'costo_soporte_ot') for item in sumatoria))} = {self.format_number(total)}",
                 "",
             ]
         )
@@ -1265,11 +1342,11 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
 
     def build_hoja_costos_detail(self, row: dict) -> list[str]:
         lines = [
-            f"Objeto de costo (OT): {row.get('codigo_ot') or row.get('ot_id')} | Producto que fabrica: {row.get('codigo_producto')}",
+            f"Objeto de costo (OC): {row.get('codigo_ot') or row.get('ot_id')} | Producto que fabrica: {row.get('codigo_producto')}",
             f"Ejecucion: {row.get('run_id')}",
             "",
         ]
-        self.add_section(lines, "Datos de entrada y resultados de la fila Hoja de costos OT", row)
+        self.add_section(lines, "Datos de entrada y resultados de la fila Hoja de costos OC", row)
 
         cmd = self.as_number(row, "cmd_ot")
         produccion = self.as_number(row, "costo_produccion_ot")
@@ -1293,36 +1370,21 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         return lines
 
     def build_estado_resultados_detail(self, row: dict) -> list[str]:
-        lines = [
-            f"Objeto de costo (OT): {row.get('codigo_ot') or row.get('ot_id')} | Producto que fabrica: {row.get('codigo_producto')}",
-            f"Ejecucion: {row.get('run_id')}",
-            "",
-        ]
-        self.add_section(lines, "Datos de entrada y resultados de la fila Estado de resultados", row)
-
-        ventas = self.as_number(row, "ventas_netas_soles")
-        materia = self.as_number(row, "materia_prima_directa")
-        conversion = self.as_number(row, "costos_conversion")
-        soporte = self.as_number(row, "procesos_soporte")
-        margen_bruto = self.as_number(row, "margen_bruto")
-        margen_operativo = self.as_number(row, "margen_operativo")
-        rentabilidad = self.as_number(row, "rentabilidad_operativa")
-        calculated_margen_bruto = ventas - materia - conversion
-        calculated_margen_operativo = calculated_margen_bruto - soporte
-        calculated_rentabilidad = calculated_margen_operativo / ventas if ventas else 0.0
-        lines.extend(
-            [
-                "ECUACIONES NUMERICAS",
-                f"margen_bruto = ventas_netas_soles - materia_prima_directa - costos_conversion = {self.format_number(ventas)} - {self.format_number(materia)} - {self.format_number(conversion)} = {self.format_number(calculated_margen_bruto)}",
-                f"Resultado guardado margen_bruto = {self.format_number(margen_bruto)}",
-                f"margen_operativo = margen_bruto - procesos_soporte = {self.format_number(margen_bruto)} - {self.format_number(soporte)} = {self.format_number(calculated_margen_operativo)}",
-                f"Resultado guardado margen_operativo = {self.format_number(margen_operativo)}",
-                f"rentabilidad_operativa = margen_operativo / ventas_netas_soles = {self.format_number(margen_operativo)} / {self.format_number(ventas)} = {self.format_number(calculated_rentabilidad)}",
-                f"Resultado guardado rentabilidad_operativa = {self.format_number(rentabilidad)}",
-                "",
-            ]
-        )
-        return lines
+        ventas = self.as_number(row, 'ventas_netas_soles')
+        partes = [('Material directo', 'materia_prima_directa'),('Conversion', 'costos_conversion'),
+                  ('Servicios directos', 'csd_ot'),('Soporte', 'procesos_soporte')]
+        costo = sum(self.as_number(row,campo) for _,campo in partes)
+        margen = ventas - costo
+        lineas = [f"Objeto de costo: {row.get('codigo_ot') or row.get('codigo_producto')}",
+                  f"Periodo: {(self.analisis or {}).get('titulo','')}", '',
+                  f'Ventas netas: S/ {ventas:,.6f}']
+        lineas += [f'{nombre}: S/ {self.as_number(row,campo):,.6f}' for nombre,campo in partes]
+        lineas += [f'Costo total de fabricacion = material + conversion + servicios + soporte = S/ {costo:,.6f}',
+                   f'Margen bruto = ventas - costo total de fabricacion = S/ {margen:,.6f}',
+                   f'Margen bruto porcentual = margen bruto / ventas = {margen/ventas if ventas else 0:.4%}',
+                   'No se calcula resultado operativo sin los gastos administrativos, comerciales y financieros.',
+                   'Fuente: ventas importadas y costos calculados por la aplicacion.',str(row.get('observacion') or '')]
+        return lineas
 
     def fetch_all_dicts(self, conn, sql: str, params: tuple = ()) -> list[dict]:
         return [dict(item) for item in conn.execute(sql, params).fetchall()]
@@ -1370,13 +1432,13 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
                 self.dashboard_header_status.configure(text="Pendiente de calculo", bg="#1E293B")
             self.update_dashboard_period_label([])
             if self.dashboard_message is not None:
-                self.dashboard_message.configure(text="Ejecute el calculo del Modelo ABC por Ordenes de Trabajo para ver el dashboard.")
+                self.dashboard_message.configure(text="Ejecute el calculo del Modelo ABC por Objetos de Costo para ver el dashboard.")
             self.refresh_dashboard_scrollregion()
             return
         costs = payload.get("costos_ot", [])
         if self.dashboard_header_status is not None:
             status = "Proyectado" if payload.get("modo_periodo") == "PROYECTADO" else "Actualizado"
-            self.dashboard_header_status.configure(text=f"{status} | {len(costs)} OT", bg="#0F766E")
+            self.dashboard_header_status.configure(text=f"{status} | {len(costs)} OC", bg="#0F766E")
         self.update_dashboard_period_label(payload.get("periodo", []))
         if self.dashboard_message is not None:
             message = "Resumen ejecutivo de costos, actividades, estructura y rentabilidad"
@@ -1494,7 +1556,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
     def update_dashboard_period_label(self, periods: list[dict]) -> None:
         if self.dashboard_period_label is None:
             return
-        base = "Frenosa | Modelo ABC por Ordenes de Trabajo"
+        base = "Modelo ABC por Objetos de Costo | Empresa importada"
         period_text = self.format_dashboard_period(periods)
         text = f"{base} | {period_text}" if period_text else f"{base} | Periodo pendiente"
         self.dashboard_period_label.configure(text=text)
@@ -1595,7 +1657,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             lowest_margin = min(estado, key=lambda row: self.as_number(row, "rentabilidad_operativa"))
             margin = self.as_number(lowest_margin, "rentabilidad_operativa")
             recommendations.append(
-                f"Analizar el objeto de costo {etiqueta_objeto_costo(lowest_margin)}: tiene la menor rentabilidad operativa ({margin * 100:,.2f}%)."
+                f"Analizar el objeto de costo {etiqueta_objeto_costo(lowest_margin)}: tiene la menor margen bruto porcentual ({margin * 100:,.2f}%)."
             )
         if costs:
             highest_cost = max(costs, key=lambda row: self.as_number(row, "costo_total_ot"))
@@ -1662,7 +1724,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             return (
                 "INFORME DE PROPUESTAS DE MEJORA\n"
                 "Rol: Gerencia de Contabilidad de Costos\n\n"
-                "No hay una ejecucion de calculo disponible. Ejecute el Modelo ABC por Ordenes de Trabajo "
+                "No hay una ejecucion de calculo disponible. Ejecute el Modelo ABC por Objetos de Costo "
                 "para generar una propuesta sustentada en resultados."
             )
         costs = payload.get("costos_ot", [])
@@ -1687,7 +1749,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             "Rol: Gerencia de Contabilidad de Costos",
             "",
             "1. Alcance ejecutivo",
-            "Este informe editable presenta acciones de mejora orientadas a elevar la rentabilidad de la empresa evaluada, usando como base los resultados del sistema ABC por ordenes de trabajo.",
+            "Este informe editable presenta acciones de mejora orientadas a elevar la rentabilidad de la empresa evaluada, usando como base los resultados del sistema ABC por objetos de costo.",
             f"Periodo evaluado: {period_text}",
         ]
         if payload.get("modo_periodo") == "PROYECTADO":
@@ -1699,14 +1761,14 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             [
                 "",
                 "2. Diagnostico de costos y rentabilidad",
-                f"Costo total acumulado de OT: S/ {total_cost:,.2f}",
+                f"Costo total acumulado de OC: S/ {total_cost:,.2f}",
                 f"Ventas netas registradas: S/ {total_sales:,.2f}",
-                f"Rentabilidad operativa promedio: {avg_margin * 100:,.2f}%",
+                f"Margen bruto porcentual promedio: {avg_margin * 100:,.2f}%",
             ]
         )
         if highest_cost:
             lines.append(
-                f"Objeto de costo (OT) con mayor costo total: {etiqueta_objeto_costo(highest_cost)} "
+                f"Objeto de costo (OC) con mayor costo total: {etiqueta_objeto_costo(highest_cost)} "
                 f"(S/ {self.as_number(highest_cost, 'costo_total_ot'):,.2f})."
             )
         if top_activity:
@@ -1716,7 +1778,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             )
         if lowest_margin:
             lines.append(
-                f"Objeto de costo (OT) con menor rentabilidad: {etiqueta_objeto_costo(lowest_margin)} "
+                f"Objeto de costo (OC) con menor rentabilidad: {etiqueta_objeto_costo(lowest_margin)} "
                 f"({self.as_number(lowest_margin, 'rentabilidad_operativa') * 100:,.2f}%)."
             )
 
@@ -1742,7 +1804,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
                 "5. Plan de accion sugerido",
                 "1. Validar con responsables operativos las actividades de mayor costo y sus inductores.",
                 "2. Priorizar mejoras en actividades o recursos con mayor participacion en el costo total.",
-                "3. Revisar precios, mezcla comercial y condiciones productivas de las OT con menor margen.",
+                "3. Revisar precios, mezcla comercial y condiciones productivas de las OC con menor margen.",
                 "4. Monitorear el impacto mensual con el mismo modelo ABC para comparar costo, margen y rentabilidad.",
                 "",
                 "6. Espacio para ajustes del usuario",
@@ -1760,7 +1822,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         axes = figure.subplots(2, 2, gridspec_kw={"height_ratios": [1, 1.08]})
         ax_cost, ax_mix, ax_activity, ax_margin = axes.flatten()
 
-        self.style_dashboard_axis(ax_cost, "Costo total por OT")
+        self.style_dashboard_axis(ax_cost, "Costo total por OC")
         labels = [self.dashboard_label(row.get("codigo_ot") or row.get("ot_id")) for row in costs]
         total_costs = [self.as_number(row, "costo_total_ot") for row in costs]
         if total_costs:
@@ -1772,7 +1834,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         else:
             self.empty_axis(ax_cost)
 
-        self.style_dashboard_axis(ax_mix, "Estructura de costo por OT")
+        self.style_dashboard_axis(ax_mix, "Estructura de costo por OC")
         if costs:
             x_positions = range(len(labels))
             components = [
@@ -1804,7 +1866,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         else:
             self.empty_axis(ax_activity)
 
-        self.style_dashboard_axis(ax_margin, "Rentabilidad operativa por OT")
+        self.style_dashboard_axis(ax_margin, "Margen bruto porcentual por OC")
         margin_labels = [self.dashboard_label(row.get("codigo_ot") or row.get("ot_id")) for row in estado]
         margins = [self.as_number(row, "rentabilidad_operativa") * 100 for row in estado]
         if margins:
@@ -1937,12 +1999,13 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
 
     def run_tests(self) -> None:
         try:
-            from ..tests_runner import run_functional_tests
+            from ..tests_runner import run_selected_files_tests
 
-            result = run_functional_tests(self.excel_path.get(), self.db_path, REPORTS_DIR, REPORTS_DIR)
-            self.refresh_all_views()
-            summary = f"Pruebas ejecutadas: {len(result)}\nConformes: {sum(1 for item in result if item['ok'])}"
-            messagebox.showinfo("Pruebas", summary)
+            result, informe = run_selected_files_tests(self.archivos_excel, REPORTS_DIR)
+            self.refresh_outputs()
+            summary = (f"Pruebas ejecutadas: {len(result)}\nConformes: {sum(1 for item in result if item['ok'])}"
+                       f"\nInforme: {informe}")
+            (messagebox.showinfo if all(item['ok'] for item in result) else messagebox.showwarning)("Pruebas", summary)
         except Exception as exc:
             messagebox.showerror("Pruebas", str(exc))
 

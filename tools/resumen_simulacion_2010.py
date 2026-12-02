@@ -39,13 +39,13 @@ def crear(destino: Path | None = None) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "Resumen_mensual"
-    ws["A1"] = "FRENOSA — SIMULACIÓN 2010: RESULTADOS MENSUALES DEL MODELO ABC POR ÓRDENES DE TRABAJO"
+    ws["A1"] = "FRENOSA — SIMULACIÓN 2010: RESULTADOS MENSUALES DEL MODELO ABC POR OBJETOS DE COSTO"
     ws["A1"].font = TIT
     ws["A2"] = ("Cifras calculadas por el sistema al importar cada Excel mensual. Julio = datos reales del caso; "
                 "los demás meses son simulados (ficticios).")
     ws["A2"].font = NOR
     titulos = ["Mes", "Archivo", "Unidades producidas", "Ventas netas S/", "CMD S/", "Producción (MOD + CIF) S/",
-               "Soporte S/", "Costo total S/", "Margen bruto S/", "Margen operativo S/", "Rentabilidad operativa",
+               "Soporte S/", "Costo total S/", "Resultado antes de soporte S/ (subtotal)", "Margen bruto S/", "Margen bruto porcentual",
                "Escenario"]
     cabecera(ws, 4, titulos)
     r0 = 5
@@ -53,7 +53,7 @@ def crear(destino: Path | None = None) -> Path:
         f = r0 + i
         mes = int(r["periodo_id"][-2:])
         valores = [r["periodo"], r["archivo"], r["unidades"], r["ventas"], r["cmd"], r["produccion"], r["soporte"],
-                   r["costo_total"], r["margen_bruto"], r["margen_operativo"], f"=IFERROR(J{f}/D{f},0)",
+                   r["costo_total"], r["margen_bruto"] + r["soporte"], r["margen_operativo"], f"=IFERROR(J{f}/D{f},0)",
                    ESCENARIOS[mes]["texto"]]
         for c, v in enumerate(valores, start=1):
             cell = ws.cell(f, c, v)
@@ -69,7 +69,7 @@ def crear(destino: Path | None = None) -> Path:
         cell.font, cell.fill, cell.number_format = NEG, TOT, "#,##0" if c == 3 else NUM
     cell = ws.cell(ft, 11, f"=IFERROR(J{ft}/D{ft},0)")
     cell.font, cell.fill, cell.number_format = NEG, TOT, PCT
-    ws.cell(ft + 2, 1, "Meses con pérdida operativa:").font = NEG
+    ws.cell(ft + 2, 1, "Meses con pérdida bruta:").font = NEG
     ws.cell(ft + 2, 3, f'=COUNTIF(J{r0}:J{ft - 1},"<0")').font = NEG
     ws.cell(ft + 3, 1, "Meses con mayor rentabilidad que julio:").font = NEG
     fila_julio = r0 + next(i for i, r in enumerate(res) if r["periodo_id"].endswith("07"))
@@ -77,9 +77,10 @@ def crear(destino: Path | None = None) -> Path:
     for c, w in zip("ABCDEFGHIJKL", [15, 38, 12, 16, 15, 16, 13, 16, 16, 17, 13, 90]):
         ws.column_dimensions[c].width = w
     ws.freeze_panes = "C5"
+    ws.column_dimensions["I"].hidden = True
 
     graf = BarChart()
-    graf.title = "Rentabilidad operativa por mes"
+    graf.title = "Margen bruto porcentual por mes"
     graf.y_axis.title = "Rentabilidad"
     graf.y_axis.number_format = "0%"
     graf.add_data(Reference(ws, min_col=11, min_row=4, max_row=ft - 1), titles_from_data=True)
@@ -92,13 +93,13 @@ def crear(destino: Path | None = None) -> Path:
     graf.height, graf.width = 8, 22
     ws.add_chart(graf, f"A{ft + 6}")
 
-    # Por OT
-    wo = wb.create_sheet("Rentabilidad_por_OT")
-    wo["A1"] = "RENTABILIDAD OPERATIVA POR OBJETO DE COSTO (OT) Y MES"
+    # Por OC
+    wo = wb.create_sheet("Rentabilidad_por_OC")
+    wo["A1"] = "MARGEN BRUTO POR OBJETO DE COSTO Y MES"
     wo["A1"].font = TIT
     productos = [o["codigo_producto"] for o in res[0]["por_ot"]]
     cabecera(wo, 3, ["Mes"] + [f"{p} unidades" for p in productos] + [f"{p} ventas S/" for p in productos]
-             + [f"{p} margen op. S/" for p in productos] + [f"{p} rentabilidad" for p in productos])
+             + [f"{p} margen bruto S/" for p in productos] + [f"{p} rentabilidad" for p in productos])
     for i, r in enumerate(res):
         f = 4 + i
         wo.cell(f, 1, r["periodo"]).font = NOR
@@ -122,11 +123,11 @@ def crear(destino: Path | None = None) -> Path:
     wk["A1"] = "KARDEX DE MATERIALES DIRECTOS (PROMEDIO PONDERADO) — SALDOS POR MES"
     wk["A1"].font = TIT
     wk["A2"] = ("El saldo final de cada mes es el saldo inicial del mes siguiente. "
-                "Las salidas del mes son el CMD de cada OT.")
+                "Las salidas del mes son el CMD de cada OC.")
     wk["A2"].font = NOR
     cabecera(wk, 4, ["Mes", "Ítem", "Descripción", "Saldo inicial cant.", "Saldo inicial S/", "Compras netas S/",
-                     "Salidas a OT S/", "Saldo final cant.", "Saldo final S/", "Comprobación S/", "Continuidad",
-                     "OT", "CMD S/", "Salidas − CMD S/"])
+                     "Salidas a OC S/", "Saldo final cant.", "Saldo final S/", "Comprobación S/", "Continuidad",
+                     "OC", "CMD S/", "Salidas − CMD S/"])
     f = 5
     previo: dict[str, int] = {}
     for r in res:

@@ -85,6 +85,6 @@ if __name__ == "__main__":
     res = todos()
     for r in res:
         print(f"{r['periodo']:<16} ventas {r['ventas']:>12,.2f}  costo {r['costo_total']:>12,.2f}  "
-              f"margen op. {r['margen_operativo']:>12,.2f}  rentab. {r['rentabilidad'] * 100:7.2f} %")
+              f"margen bruto {r['margen_operativo']:>12,.2f}  rentab. {r['rentabilidad'] * 100:7.2f} %")
     if args.json:
         Path(args.json).write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str))
