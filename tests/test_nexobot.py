@@ -1,8 +1,12 @@
 import copy
+import gc
 import json
+import os
 import tempfile
 import unittest
 import urllib.error
+from threading import Event
+from time import monotonic, sleep
 from pathlib import Path
 from unittest.mock import patch
 import openpyxl
@@ -15,8 +19,20 @@ from app.nexobot.client import Client
 
 MODEL={'name':'Centros','nodes':[{'id':'R','name':'Energía','type':'EC'},{'id':'C','name':'Planta','type':'CA'},{'id':'A','name':'Preparar','type':'AC'},{'id':'X','name':'Producto X','type':'OC'},{'id':'Y','name':'Producto Y','type':'OC'}], 'edges':[{'source':'R','target':'C','method':'direct','unit':''},{'source':'C','target':'A','method':'direct','unit':''},{'source':'A','target':'X','method':'quantity','unit':'horas'},{'source':'A','target':'Y','method':'quantity','unit':'horas'}]}
 
+def drain_ui(app,timeout=8):
+    deadline=monotonic()+timeout
+    while app.busy and monotonic()<deadline:
+        app.update()
+        sleep(.01)
+    if app.busy:
+        raise AssertionError('La solicitud de Tk no terminó.')
+
 
 class TestNexoBot(unittest.TestCase):
+    def tearDown(self):
+        # Tk debe liberar variables y ventanas de las pruebas en el hilo que las creó.
+        gc.collect()
+
     def test_accounts_and_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:
             a=Accounts(tmp);one=a.register('Ana','clave1234','Empresa A','Servicios');two=a.register('Luis','clave5678','Empresa B','Comercial')
@@ -192,24 +208,44 @@ class TestNexoBot(unittest.TestCase):
     def test_login_ui(self):
         from app.ui.nexobot_app import NexoApp
         with tempfile.TemporaryDirectory() as tmp:
-            app=NexoApp(tmp);app.withdraw()
+            app=NexoApp(tmp)
             try:
-                app.account=app.accounts.register('Usuario','clave1234','Empresa','Servicios')
-                app.folder=app.accounts.workspace(app.account);app.state_data=read_state(app.folder)
-                app.workspace();app.draw(MODEL);app.update()
+                app.accounts.register('Usuario','clave1234','Empresa','Industria alimentaria')
+                app.fields['Usuario'].insert(0,'Usuario')
+                app.fields['Contraseña'].insert(0,'clave1234')
+                self.assertEqual(app.fields['Contraseña'].cget('show'),'•')
+                app.fields['Contraseña'].master.toggle.invoke()
+                self.assertEqual(app.fields['Contraseña'].cget('show'),'')
+                with patch('app.ui.nexobot_app.messagebox.showerror',side_effect=AssertionError):
+                    app.authenticate(False)
+                classic=app.classic
+                self.assertEqual(app.state(),'withdrawn')
+                app.open_guide()
+                guide=app.guide
+                app.update()
                 self.assertEqual(len(app.tabs.tabs()),2)
-                app.deiconify();app.update()
-                self.assertGreater(app.tabs.winfo_width(),app.winfo_width()*.5)
-                self.assertLess(app.tabs.winfo_width(),app.winfo_width()*.8)
+                self.assertGreater(app.tabs.winfo_width(),guide.winfo_width()*.5)
+                message=app.chat.bubbles[-1]
+                message.tag_add('sel','1.0','1.7')
+                app.chat.copy_selection(message)
+                self.assertEqual(app.clipboard_get(),'Empresa')
+                self.assertEqual(str(message.cget('state')),'disabled')
+                app.tk.call(guide.protocol('WM_DELETE_WINDOW'))
+                self.assertEqual(guide.state(),'withdrawn')
+                self.assertNotEqual(classic.state(),'withdrawn')
+                app.open_guide()
+                self.assertIs(app.classic,classic)
+                self.assertIs(app.guide,guide)
                 app.settings()
                 import tkinter as tk
                 from tkinter import ttk
-                window=next(w for w in app.winfo_children() if isinstance(w,tk.Toplevel))
-                entries=[w for w in window.winfo_children() if isinstance(w,ttk.Entry)]
-                self.assertEqual(len(entries),1)
-                self.assertFalse(any('Clave' in str(w.cget('text')) for w in window.winfo_children() if isinstance(w,ttk.Label)))
-                entries[0].delete(0,'end');entries[0].insert(0,'5')
-                next(w for w in window.winfo_children() if isinstance(w,ttk.Button) and w.cget('text')=='Guardar').invoke()
+                window=next(w for w in guide.winfo_children() if isinstance(w,tk.Toplevel))
+                form=window.winfo_children()[0]
+                entries=[w for w in form.winfo_children() if isinstance(w,ttk.Entry)]
+                self.assertEqual(entries[0].get(),'gpt-5-mini')
+                self.assertFalse(any('Clave' in str(w.cget('text')) for w in form.winfo_children() if isinstance(w,ttk.Label)))
+                entries[1].delete(0,'end');entries[1].insert(0,'5')
+                next(w for w in form.winfo_children() if isinstance(w,ttk.Button) and w.cget('text')=='Guardar').invoke()
                 self.assertEqual(Client(app.accounts.root).config['budget'],5)
                 app.logout();self.assertIsNone(app.account)
             finally:app.destroy()
@@ -225,12 +261,16 @@ class TestNexoBot(unittest.TestCase):
                 app.account=account;app.folder=app.accounts.workspace(account);app.state_data=read_state(app.folder)
                 app.state_data.update({'datos_confirmados':True,'fase':'modelo','model':copy.deepcopy(MODEL),'perfil_confirmado':{'empresa':'Empresa','sistema_actual':'Tradicional','moneda':'PEN','periodos':['2026-12'],'objetos':['Producto X','Producto Y'],'pendientes':[],'evidencias':[]}})
                 app.workspace()
-                with patch('app.ui.nexobot_app.messagebox.askyesno',return_value=True):app.confirm_model()
+                with patch('app.ui.nexobot_app.messagebox.askyesno',return_value=True):
+                    app.confirm_model()
+                    drain_ui(app)
                 path=root/'fuente.xlsx'
-                with patch('app.ui.nexobot_app.filedialog.asksaveasfilename',return_value=str(path)):app.template()
+                with patch('app.ui.nexobot_app.filedialog.asksaveasfilename',return_value=str(path)):
+                    app.template();drain_ui(app)
                 self.assertTrue(path.with_suffix('.png').exists());self.assertEqual(app.state_data['fase'],'listo')
                 w=openpyxl.load_workbook(path);w['Recursos']['C2']=120;w['Inductores']['E4']=1;w['Inductores']['E5']=3;w['Objetos']['C2']=2;w['Objetos']['C3']=3;w.save(path);w.close()
-                with patch('app.ui.nexobot_app.filedialog.askopenfilename',return_value=str(path)):app.calculate()
+                with patch('app.ui.nexobot_app.messagebox.askyesno',return_value=True):
+                    app.calculate(path);drain_ui(app)
                 self.assertEqual(float(app.state_data['resultado']['objetos'][0]['Costo total']),30)
                 app.results.select(1);app.update()
                 self.assertEqual(app.module_picker.get(),'Datos · Recursos')
@@ -242,8 +282,310 @@ class TestNexoBot(unittest.TestCase):
                 self.assertEqual(app.module_picker.get(),'Datos · Recursos')
                 app.restore_inputs();self.assertEqual(float(app.state_data['resultado']['objetos'][0]['Costo total']),30)
                 self.assertEqual(len(versions(app.folder)),1)
-                app.new_version();self.assertEqual(app.state_data['version'],2);self.assertNotIn('entrada_actual',app.state_data)
+                for name in ('fuente_a','fuente_b'):
+                    other=root/(name+'.xlsx')
+                    book=openpyxl.Workbook()
+                    book.active.append(['campo', 'vacio'])
+                    book.active.append([name, None])
+                    book.save(other)
+                    book.close()
+                    app.attach([other])
+                    drain_ui(app)
+                    self.assertEqual([source['archivo'] for source in app.state_data['fuentes']],[other.name])
+                    self.assertNotIn('resultado',app.state_data)
+                    self.assertNotIn('model',app.state_data)
+                from app.nexobot.conversation import compact_context
+                serialized=json.dumps(compact_context(account,app.state_data,'consulta'))
+                self.assertIn('fuente_b',serialized)
+                self.assertNotIn('fuente_a',serialized)
+                current=app.state_data['proceso']
+                with patch('app.ui.nexobot_app.messagebox.askyesno',return_value=True):
+                    app.new_project()
+                self.assertNotEqual(app.state_data['proceso'],current)
+                self.assertFalse(app.state_data['fuentes'])
+                self.assertEqual(len(app.state_data['mensajes']),1)
+                self.assertEqual(len(versions(app.folder)),1)
             finally:app.destroy()
+
+    def test_cancelled_request_cannot_publish_to_new_chat(self):
+        from app.nexobot.requests import Requests
+        first_started, old_can_finish, old_finished=Event(),Event(),Event()
+        calls=[]
+        requests=Requests()
+        def old(request, publish):
+            publish('obsoleto')
+            first_started.set()
+            old_can_finish.wait(2)
+            old_finished.set()
+            return 'obsoleto'
+        requests.start(old, calls.append)
+        self.assertTrue(first_started.wait(2))
+        self.assertTrue(requests.cancel())
+        requests.start(lambda _request,publish:'vigente',calls.append)
+        old_can_finish.set()
+        self.assertTrue(old_finished.wait(2))
+        deadline=monotonic()+2
+        while requests.current and monotonic()<deadline:
+            requests.drain(calls.append,lambda callback,value,error,_time:callback(error or value))
+            sleep(.01)
+        self.assertEqual(calls,['vigente'])
+
+    def test_streaming_json_and_usage(self):
+        from io import BytesIO
+        reply={'respuesta':'Uno.\nDos','modelo_json':'','perfil_json':'','datos_json':'',
+               'escenario_json':'','pendientes':[],'alternativas':[]}
+        raw=json.dumps(reply)
+        cut=raw.index('\\n')+1
+        completed={'status':'completed','usage':{'input_tokens':15,'output_tokens':10},
+                   'output':[{'type':'message','content':[{'type':'output_text','text':raw}]}]}
+        events=[{'type':'response.output_text.delta','delta':part} for part in (raw[:cut],raw[cut:])]
+        events.append({'type':'response.completed','response':completed})
+        stream=BytesIO(''.join('data: '+json.dumps(event)+'\n\n' for event in events).encode())
+        with tempfile.TemporaryDirectory() as tmp:
+            client=Client(tmp)
+            previews=[]
+            with patch('app.nexobot.client.get_key',return_value='simulada'),patch('urllib.request.urlopen',return_value=stream) as network:
+                actual=client.ask('pregunta',{},purpose='consulta',on_partial=previews.append)
+            self.assertEqual(previews,['Uno.','Uno.\nDos'])
+            self.assertEqual(actual,reply)
+            self.assertTrue(json.loads(network.call_args.args[0].data)['stream'])
+            self.assertGreater(client.usage(),0)
+            metrics=(Path(tmp)/'rendimiento_nexobot.jsonl').read_text()
+            self.assertIn('primer_fragmento',metrics)
+            self.assertNotIn('pregunta',metrics)
+
+    def test_local_choices_and_sector_suggestions(self):
+        from app.nexobot.conversation import affirmative, selected_option
+        from app.nexobot.sectors import general_sector, suggestions
+        options=[{'label':'Costeo directo'},{'label':'Costeo por procesos'},{'label':'Costeo por centros'}]
+        self.assertEqual([selected_option(q,options) for q in
+                          ['1','Opción 2.','Elijo la tercera opción','Prefiero el costeo por procesos']],
+                         [0,1,2,1])
+        self.assertEqual(selected_option('Opción 2.',[]),-1)
+        self.assertTrue(affirmative('Sí, confirmo'))
+        self.assertFalse(affirmative('No acepto'))
+        self.assertIn('Industria alimentaria',suggestions('ALIMÉN'))
+        self.assertEqual(suggestions('MANU')[0],'Manufactura')
+        self.assertEqual(general_sector('Industria alimentaria'),'Manufactura')
+
+    def test_vertical_profile_and_repeated_object_headers(self):
+        from app.nexobot.source_profile import ProfileReader
+        reader=ProfileReader('perfil.xlsx')
+        reader.start('Datos de la empresa')
+        for number,row in enumerate([('Campo','Valor'),('Razón social','Taller Norte'),
+                ('Actividad principal','Fabricación'),('Sistema de costeo','ABC por productos'),
+                ('Divisa','Soles'),('Periodo de costeo','Febrero de 2025')],1):
+            reader.add_row(number,row)
+        reader.start('Objetos de Costo')
+        for number,row in enumerate([('Objeto de costo','Tipo de objeto'),('A','Producto'),
+                (None,None),('Objeto de costo','Tipo de objeto'),('B','Producto'),
+                ('Total general',2)],1):
+            reader.add_row(number,row)
+        profile=reader.profile()
+        self.assertEqual((profile['empresa'],profile['moneda'],profile['periodos']),
+                         ('Taller Norte','PEN',['2025-02']))
+        self.assertEqual(profile['objetos'],['A','B'])
+        self.assertTrue(any('B2 (Razón social)' in evidence for evidence in profile['evidencias']))
+        reader.start('Empresa')
+        reader.add_row(1,('Empresa','Moneda'))
+        reader.add_row(2,('Otra empresa','USD'))
+        conflicts=reader.profile()['conflictos']
+        self.assertEqual(len(conflicts),2)
+        self.assertTrue(any('Otra empresa' in item for item in conflicts))
+
+    def test_numbered_api_options_are_clean_and_unique(self):
+        from app.nexobot.conversation import clean_options, selected_option
+        options=clean_options(['1) Directa','2. 2) Modelo 1','Modelo 1','3) Con centros'])
+        self.assertEqual([(option['numero'],option['label']) for option in options],
+                         [(1,'Directa'),(2,'Modelo 1'),(3,'Con centros')])
+        self.assertEqual(selected_option('opción 2',options),1)
+
+    def test_pluxtec_profile_to_template_preserves_state_on_remote_error(self):
+        from io import BytesIO
+        from app.nexobot.guided import ROUTES, audit_template
+        from app.nexobot.conversation import compact_context
+        from app.ui.nexobot_app import NexoApp
+        from app.ui.nexobot_estimates import EstimateReview
+        bundled=next(Path('data').rglob('Fuente_PLUXTEC_Junio_2019.xlsx'))
+        path=Path(os.environ.get('NEXOCOST_PLUXTEC_FIXTURE',bundled))
+        second=next(Path('data').rglob('Fuente_Comercial_Luzy_2019.xlsx'))
+        with tempfile.TemporaryDirectory() as tmp:
+            app=NexoApp(Path(tmp)/'accounts');app.withdraw()
+            try:
+                app.account=app.accounts.register('Ana','clave1234','PLUXTEC SRL','Servicios de marketing digital y diseño web')
+                app.folder=app.accounts.workspace(app.account)
+                app.state_data=read_state(app.folder)
+                app.workspace()
+                with patch.object(app.client,'ask',side_effect=AssertionError('El flujo local no requiere la API')) as api:
+                    app.attach((path,))
+                    drain_ui(app)
+                    profile=app.state_data['perfil_propuesto']
+                    self.assertEqual((profile['empresa'],profile['rubro'],profile['moneda'],profile['periodos']),
+                                     ('PLUXTEC SRL','Marketing digital y diseño web','PEN',['2019-06']))
+                    self.assertEqual((profile['sistema_actual'],len(profile['objetos'])),
+                                     ('Costeo por órdenes de servicio',14))
+                    self.assertTrue(any('Empresa!D2 (Moneda)' in item for item in profile['evidencias']))
+                    app.confirm_sources(confirmed=True)
+                    self.assertEqual(app.state_data['ruta_recomendada'],tuple(ROUTES)[2])
+                    self.assertEqual([o['numero'] for o in app.state_data['alternativas']],[1,2,3])
+                    app.question.insert(0,'opción 2')
+                    app.send()
+                    api.assert_not_called()
+                model=app.state_data['model']
+                self.assertEqual(model['name'],tuple(ROUTES)[1])
+                self.assertEqual(app.state_data['fase'],'modelo_validacion')
+                self.assertTrue(app.diagram.find_all())
+                self.assertEqual(sum(node['type']=='OC' for node in model['nodes']),14)
+                self.assertEqual(sum(edge['unit']=='horas' for edge in model['edges']),28)
+                view=app.diagram_view
+                app.update()
+                self.assertTrue(view.summary)
+                self.assertLess(len(view.edge_items),len(model['edges']))
+                view.toggle()
+                self.assertEqual(len(view.edge_items),len(model['edges']))
+                self.assertEqual({(a,b) for _,a,b,_ in view.edge_items},
+                                 {(edge['source'],edge['target']) for edge in model['edges']})
+                view.scale(1.25)
+                self.assertGreater(view.zoom,1)
+                view.fit()
+                self.assertGreater(view.zoom,0)
+                self.assertLessEqual(view.zoom*view.height(),view.canvas.winfo_height()+1)
+                first=model['edges'][0]['source']
+                view.select(first)
+                selected=[item for item,a,b,_ in view.edge_items if first in (a,b)]
+                other=[item for item,a,b,_ in view.edge_items if first not in (a,b)]
+                self.assertNotEqual(view.canvas.itemcget(selected[0],'fill'),view.canvas.itemcget(other[0],'fill'))
+                view.clear_selection()
+                self.assertIsNone(view.selected)
+                view.enlarge()
+                app.update()
+                self.assertTrue(view.popup.winfo_exists())
+                view.popup.destroy()
+                snapshot=copy.deepcopy({key:app.state_data[key] for key in
+                    ('archivo_activo','perfil_confirmado','ruta_seleccionada','model','fase')})
+                events=[{'type':'response.output_text.delta','delta':'{"respuesta":"parcial'},
+                        {'type':'response.incomplete','response':{'status':'incomplete',
+                         'incomplete_details':{'reason':'max_output_tokens'},
+                         'usage':{'input_tokens':30,'output_tokens':4000,'output_tokens_details':{'reasoning_tokens':3900}}}}]
+                stream=BytesIO(''.join('data: '+json.dumps(event)+'\n\n' for event in events).encode())
+                with patch('app.nexobot.client.get_key',return_value='falsa'),patch('urllib.request.urlopen',return_value=stream):
+                    app.interpret_sources()
+                    drain_ui(app)
+                last=app.state_data['mensajes'][-1]['text']
+                self.assertIn('límite de salida',last)
+                self.assertIn('reintentar',last)
+                self.assertEqual({key:app.state_data[key] for key in snapshot},snapshot)
+                self.assertIn('max_output_tokens',(app.accounts.root/'rendimiento_nexobot.jsonl').read_text(encoding='utf-8'))
+                with patch.object(app.client,'ask',side_effect=AssertionError('La consulta de error es local')) as api:
+                    app.question.insert(0,'¿Cuál era el error?')
+                    app.send()
+                    api.assert_not_called()
+                    self.assertIn('límite de salida',app.state_data['mensajes'][-1]['text'])
+                malformed={'respuesta':'Posible perfil','perfil_json':{'empresa':'Otra','sistema_actual':'ABC',
+                           'moneda':'USD','periodos':[],'objetos':[],'pendientes':[],'evidencias':'Empresa!A2'}}
+                with patch.object(app.client,'ask',return_value=malformed) as api:
+                    app.question.insert(0,'reintentar')
+                    app.send()
+                    drain_ui(app)
+                    self.assertEqual(api.call_args.kwargs['purpose'],'perfil')
+                self.assertEqual({key:app.state_data[key] for key in snapshot},snapshot)
+                self.assertNotIn('La interpretación necesita una lista de evidencias',app.state_data['mensajes'][-1]['text'])
+                final=Path(tmp)/'validacion.xlsx'
+                with patch('app.ui.nexobot_app.messagebox.askyesno',return_value=True), \
+                     patch('app.ui.nexobot_app.filedialog.asksaveasfilename',return_value=str(final)) as save:
+                    app.confirm_model(confirmed=True)
+                    drain_ui(app,timeout=18)
+                    self.assertEqual(app.state_data['fase'],'plantilla_revision')
+                    self.assertFalse(final.exists())
+                    plan=app.state_data['plan_plantilla']
+                    self.assertTrue(plan['groups'])
+                    app.question.insert(0,'opción 2')
+                    app.send()
+                    app.update()
+                    review=next(window for window in app.guide.winfo_children() if isinstance(window,EstimateReview))
+                    self.assertTrue(review.editing)
+                    item=next(iter(review.row_map))
+                    review.tree.selection_set(item)
+                    row,_=review.row_map[item]
+                    with patch('app.ui.nexobot_estimates.simpledialog.askstring',return_value=row['valor']) as edit:
+                        review.change_value()
+                        edit.assert_called_once()
+                    with patch('app.ui.nexobot_app.messagebox.askyesno',return_value=False):
+                        review.approve()
+                    self.assertFalse(final.exists())
+                    self.assertFalse(app.state_data.get('estimaciones_plantilla'))
+                    review.approve()
+                    drain_ui(app,timeout=18)
+                    self.assertEqual(save.call_args.kwargs['initialfile'],'Plantilla_Final_PLUXTEC_SRL_Junio_2019.xlsx')
+                self.assertEqual(app.state_data['fase'],'listo')
+                book=openpyxl.load_workbook(final,read_only=True)
+                try:
+                    self.assertEqual([book['Periodo'][key].value for key in ('A2','B2')],['2019-06','PEN'])
+                    order=next(r for r in book['Objetos'].values if r[1]=='OS01')
+                    self.assertEqual(order[2:4],(1,1210))
+                    sources=list(book['Procedencia'].values)[1:]
+                    self.assertTrue(any('Horas_Centros_OS' in row[-2] for row in sources))
+                    self.assertFalse(any('ER_Entradas' in row[-2] for row in sources))
+                    assumptions=list(book['Supuestos ABC'].values)
+                    self.assertEqual(len(assumptions)-1,len(app.state_data['estimaciones_plantilla']))
+                    self.assertTrue(all(row[4] and row[6] and row[7] for row in assumptions[1:]))
+                    self.assertIn('Actividades',book.sheetnames)
+                    self.assertEqual(book['Recursos']['D2'].fill.fgColor.rgb[-6:],'EDF0F3')
+                    fill_colors={cell.fill.fgColor.rgb[-6:] for cell in (
+                        row[4] for row in book['Inductores'].iter_rows(min_row=2) if row[4].value is not None)}
+                    self.assertTrue({'DDF3E4','FFF0B3'}<=fill_colors)
+                finally:
+                    book.close()
+                _,missing,_,_=audit_template(final,app.account,app.state_data['project'],app.state_data['version'])
+                if profile['datos_fuente'].get('reparto'):
+                    self.assertFalse(missing)
+                else:
+                    self.assertTrue(all(sheet in ('Recursos','Inductores') for sheet,_,_ in missing))
+                app.attach((second,))
+                drain_ui(app)
+                self.assertNotIn('model',app.state_data)
+                self.assertNotIn('operacion_remota',app.state_data)
+                new_profile=app.state_data['perfil_propuesto']
+                self.assertEqual(new_profile['empresa'],'Comercial Luzy SRL')
+                self.assertNotIn('PLUXTEC',json.dumps(compact_context(app.account,app.state_data,'perfil')['fuentes']))
+                with patch('app.ui.nexobot_app.messagebox.askyesno',return_value=False) as decision:
+                    app.confirm_sources(confirmed=True)
+                    self.assertEqual(decision.call_args.args[0],'Empresa del Excel')
+                self.assertFalse(app.state_data.get('datos_confirmados'))
+            finally:
+                app.destroy()
+
+    def test_template_distinguishes_alternatives_and_validates_allocations(self):
+        from decimal import Decimal
+        from app.nexobot.template_plan import entry_report, filename, fraction, split_alternatives, validate_distributions
+        profile={'moneda':'PEN','periodos':['2025']}
+        rows=[{'tabla':'Recursos','elemento':'R','campo':'importe_reportado','valor':'120'},
+              {'tabla':'Objetos','elemento':'X','campo':'cantidad','valor':'2'},
+              *[{'tabla':'Objetos','elemento':'X','campo':field,'valor':value}
+                for field,value in (('cantidad_vendida','1'),('inventario_inicial_cantidad','0'),('inventario_inicial_valor','0'))]]
+        report=entry_report(MODEL,profile,rows)
+        self.assertEqual(report['status'][('Recursos','R','cantidad')],'opcional')
+        self.assertEqual(report['status'][('Recursos','R','costo_unitario')],'opcional')
+        self.assertEqual(report['status'][('Objetos','X','costo_ventas_reportado')],'opcional')
+        self.assertEqual(report['status'][('Objetos','Y','cantidad')],'pendiente')
+        partial=rows+[{'tabla':'Recursos','elemento':'R','campo':'cantidad','valor':'9'},
+                      {'tabla':'Objetos','elemento':'Y','campo':'cantidad_vendida','valor':'8'}]
+        _,references=split_alternatives(partial)
+        self.assertEqual({row['valor'] for row in references},{'8','9'})
+        self.assertEqual(filename('Frenosa:', '2026-01'),'Plantilla_Final_FRENOSA_Enero_2026.xlsx')
+        self.assertEqual(filename('ROMASA', '2025'),'Plantilla_Final_ROMASA_2025.xlsx')
+        values=fraction(list(map(Decimal,(1,1,1,0))))
+        self.assertEqual(sum(values), Decimal(1))
+        self.assertEqual(values[-1], Decimal(0))
+        model=copy.deepcopy(MODEL)
+        for edge in model['edges'][-2:]:
+            edge.update(method='percentage',unit='')
+        split=[{'tabla':'Inductores','elemento':f'A → {target}','campo':'valor','valor':value}
+               for target,value in (('X','0.6'),('Y','0.4'))]
+        validate_distributions(model,split)
+        split[-1]['valor']='0.3'
+        with self.assertRaisesRegex(ValueError,'100 %'):
+            validate_distributions(model,split)
 
 
 if __name__=='__main__':unittest.main()

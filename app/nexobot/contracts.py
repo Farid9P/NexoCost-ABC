@@ -3,8 +3,9 @@ import json
 
 
 def parse_profile(text):
-    profile=json.loads(text)
+    profile=json.loads(text) if isinstance(text,str) else text
     if not isinstance(profile,dict):raise ValueError('La interpretación de fuentes no tiene el formato esperado.')
+    profile=dict(profile)
     for field in ('empresa','sistema_actual','moneda'):
         if not isinstance(profile.get(field),str):raise ValueError(f'La interpretación necesita el campo {field}.')
     for field in ('periodos','objetos','pendientes','evidencias'):
@@ -17,13 +18,27 @@ def parse_profile(text):
     return profile
 
 
+def merge_profile_advice(local, offered):
+    """Una interpretación no modifica los hechos leídos ni crea referencias fuente."""
+    result=dict(local)
+    try:
+        reply=parse_profile(offered)
+    except ValueError:
+        return result, False
+    suggestions={key:reply[key] for key in ('empresa','rubro','sistema_actual','moneda','periodos','objetos')
+                 if reply.get(key) and not local.get(key)}
+    result['sugerencias_ia']=suggestions
+    return result, True
+
+
 def profile_text(profile):
+    from .source_profile import period_label
     return '\n'.join([
-        f'Empresa detectada: {profile["empresa"]}',
-        f'Sistema actual: {profile["sistema_actual"]}',
-        f'Moneda: {profile["moneda"]}',
-        'Periodos: '+', '.join(profile['periodos']),
-        'Objetos de costo: '+', '.join(profile['objetos']),
+        f'Empresa en el Excel: {profile["empresa"] or "Sin dato confirmado"}',
+        f'Sistema de referencia: {profile["sistema_actual"] or "Sin dato confirmado"}',
+        f'Moneda: {profile["moneda"] or "Sin dato confirmado"}',
+        'Periodos: '+(', '.join(period_label(p) for p in profile['periodos']) or 'Sin dato confirmado'),
+        f'Objetos de costo ({len(profile["objetos"])}): '+(', '.join(profile['objetos'][:22]) or 'Sin dato confirmado'),
         'Pendientes: '+('; '.join(profile['pendientes']) or 'Ninguno declarado'),
         'Fuentes: '+'; '.join(profile['evidencias']),
     ])

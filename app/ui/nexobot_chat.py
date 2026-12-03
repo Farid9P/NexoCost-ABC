@@ -41,7 +41,7 @@ def speak(text, on_error):
 
 
 class ChatView(tk.Frame):
-    def __init__(self, parent, send, attach=None, voice=False, save_voice=None):
+    def __init__(self, parent, send, attach=None, voice=False, save_voice=None, stop=None):
         super().__init__(parent, bg=BACKGROUND)
         self.images = {}
         self.bubbles = []
@@ -49,6 +49,9 @@ class ChatView(tk.Frame):
         self.speaking = None
         self.audio_queue = deque()
         self.animation_timer = self.audio_timer = self.scroll_timer = None
+        self.resize_timer = None
+        self.preview_row = None
+        self.preview_text = None
         self.last_reply = ""
         self.voice_error = threading.Event()
         self.voice = tk.BooleanVar(self, voice)
@@ -82,6 +85,8 @@ class ChatView(tk.Frame):
         self.progress = tk.Label(self.progress_row, bg="#EAF8F5", fg=NAVY, anchor="w", padx=10,
                                  pady=4, font=("Segoe UI", 9, "bold"))
         self.progress.pack(side="left", fill="x", expand=True)
+        if stop:
+            ttk.Button(self.progress_row, text="Detener análisis", command=stop).pack(side="right", padx=6)
         composer = tk.Frame(self, bg="white", padx=6, pady=6)
         composer.pack(fill="x")
         self.composer = composer
@@ -116,17 +121,40 @@ class ChatView(tk.Frame):
 
     def resize(self, event):
         self.canvas.itemconfigure(self.body, width=event.width)
-        for label in self.bubbles:
-            label.configure(wraplength=self.wrap())
+        for message in self.bubbles:
+            message.configure(width=min(self.wrap(),message.bubble_width))
+        self.queue_reflow()
 
     def wrap(self):
-        return max(120, int(self.canvas.winfo_width() * .78) - 30)
+        return max(12, min(100, (int(self.canvas.winfo_width() * .83) - 68) // 9))
+
+    def queue_reflow(self):
+        if self.resize_timer is None:
+            self.resize_timer = self.after_idle(self.reflow)
+
+    def reflow(self):
+        self.resize_timer = None
+        for message in self.bubbles:
+            self.fit_message(message)
+
+    @staticmethod
+    def fit_message(message):
+        lines = message.count("1.0", "end-1c", "displaylines")
+        message.configure(height=(lines[0] if lines else 0) + 1)
 
     def scroll(self, event):
         self.canvas.yview_scroll(-int(event.delta / 120), "units")
         return "break"
 
     def append(self, role, text, label=None, timestamp=None, announce=False):
+        row, message = self.bubble(role, text, label, timestamp)
+        if role == "NexoBot":
+            self.last_reply = text
+            if announce and self.voice.get():
+                self.read(text)
+        return row, message
+
+    def bubble(self, role, text, label=None, timestamp=None):
         outgoing = role == "Usuario"
         background = "#DAE9FF" if outgoing else "#EAF8F5"
         row = tk.Frame(self.messages, bg=BACKGROUND, padx=8, pady=5)
@@ -138,9 +166,13 @@ class ChatView(tk.Frame):
         heading = tk.Label(card, text=label or role, bg=background, fg=NAVY,
                            font=("Segoe UI", 9, "bold"))
         heading.pack(anchor="w")
-        message = tk.Label(card, text=text, bg=background, fg=NAVY, justify="left",
-                           wraplength=self.wrap(), font=("Segoe UI", 10))
+        message = tk.Text(card, bg=background, fg=NAVY, bd=0, highlightthickness=0,
+                          width=self.wrap(), height=1, wrap="word", font=("Segoe UI", 10),
+                          selectbackground=NAVY, selectforeground="white", cursor="xterm", exportselection=False)
+        self.set_message(message, text)
         message.pack(anchor="w", pady=(2, 0))
+        message.bind("<Configure>", lambda _e: self.fit_message(message))
+        message.bind("<Control-c>", lambda _e: self.copy_selection(message))
         stamp = tk.Label(card, text=timestamp or "", bg=background, fg=MUTED, font=("Segoe UI", 8))
         if timestamp:
             stamp.pack(anchor="e")
@@ -149,10 +181,55 @@ class ChatView(tk.Frame):
             widget.bind("<MouseWheel>", self.scroll)
         if self.scroll_timer is None:
             self.scroll_timer = self.after_idle(self.scroll_to_end)
-        if role == "NexoBot":
-            self.last_reply = text
-            if announce and self.voice.get():
-                self.read(text)
+        return row, message
+
+    def set_message(self,message,text):
+        self.set_width(message,text)
+        message.configure(state="normal")
+        message.delete("1.0", "end")
+        message.insert("1.0", text)
+        message.configure(state="disabled")
+
+    def set_width(self,message,text):
+        message.bubble_width=max(12,max((len(line) for line in text.splitlines()),default=0))
+        message.configure(width=min(self.wrap(),message.bubble_width))
+
+    @staticmethod
+    def copy_selection(message):
+        if message.tag_ranges("sel"):
+            message.clipboard_clear()
+            message.clipboard_append(message.get("sel.first", "sel.last"))
+        return "break"
+
+    def preview(self, text):
+        if self.preview_row is None:
+            self.preview_row, self.preview_text = self.bubble("NexoBot", text)
+        else:
+            prior = self.preview_text.get("1.0", "end-1c")
+            if text.startswith(prior):
+                self.set_width(self.preview_text,text)
+                self.preview_text.configure(state="normal")
+                self.preview_text.insert("end-1c", text[len(prior):])
+                self.preview_text.configure(state="disabled")
+            else:
+                self.set_message(self.preview_text, text)
+        self.fit_message(self.preview_text)
+        if self.scroll_timer is None:
+            self.scroll_timer = self.after_idle(self.scroll_to_end)
+
+    def clear_preview(self):
+        if self.preview_row is not None:
+            self.bubbles.remove(self.preview_text)
+            self.preview_row.destroy()
+            self.preview_row = self.preview_text = None
+
+    def reset(self):
+        self.clear_preview()
+        for child in self.messages.winfo_children():
+            child.destroy()
+        self.bubbles.clear()
+        self.last_reply = ""
+        self.audio_queue.clear()
 
     def working(self, stage=None):
         if self.animation_timer is not None:
@@ -165,6 +242,7 @@ class ChatView(tk.Frame):
             self.animate(0, stage)
         else:
             self.progress_row.pack_forget()
+            self.clear_preview()
 
     def animate(self, step, stage):
         if self.activity == stage:
@@ -210,7 +288,7 @@ class ChatView(tk.Frame):
             self.play_next()
 
     def destroy(self):
-        for timer in (self.animation_timer, self.audio_timer, self.scroll_timer):
+        for timer in (self.animation_timer, self.audio_timer, self.scroll_timer, self.resize_timer):
             if timer is not None:
                 self.after_cancel(timer)
         super().destroy()

@@ -1,19 +1,23 @@
 """Acceso local y preparación guiada de proyectos ABC."""
 import json
+from hashlib import sha256
 from io import BytesIO
-import queue
-import threading
+from time import perf_counter
 import uuid
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox, simpledialog
+import openpyxl
 from ..nexobot.accounts import Accounts, read_state, save_state, migrate_legacy
 from ..nexobot.client import Client
 from ..nexobot.model import validate_model
-from ..nexobot.sources import inspect_excel
+from ..nexobot.sources import inspect_workbook
+from ..nexobot.requests import Requests, measure
+from ..nexobot.conversation import affirmative, clean_options, compact_context, fresh_state, normalized, selected_option
 from ..nexobot.templates import generate, load_and_calculate
 from ..nexobot import guided
 from .nexobot_chat import ChatView, timestamp
+from .nexocost_login import build_login
 
 
 try:
@@ -38,15 +42,22 @@ class NexoApp(BaseWindow):
         style.configure('TNotebook.Tab',padding=(10,7))
         style.layout('Modules.TNotebook.Tab',[])
         style.configure('Treeview',rowheight=29,font=('Segoe UI',10))
-        self.accounts=Accounts(root);self.account=None;self.classic=None;self.events=queue.Queue();self.busy=False
+        self.accounts=Accounts(root)
+        self.client=Client(self.accounts.root)
+        self.account=None
+        self.classic=None
+        self.guide=None
+        self.requests=Requests()
+        self.remote_callback=None
         self.protocol('WM_DELETE_WINDOW',self.close_session)
-        self.after(100,self.poll)
+        self.poll_timer=self.after(50,self.poll)
         self.login_screen()
 
     def destroy(self):
-        for ident in self.tk.call('after','info'):
-            try:self.after_cancel(ident)
-            except tk.TclError:pass
+        self.requests.cancel()
+        if self.poll_timer is not None:
+            self.after_cancel(self.poll_timer)
+            self.poll_timer=None
         super().destroy()
 
     def clear(self):
@@ -54,53 +65,59 @@ class NexoApp(BaseWindow):
             if child is not self.classic:
                 child.destroy()
 
+    @property
+    def busy(self):
+        return self.requests.current is not None
+
     def close_session(self):
         if self.account:self.persist()
         self.destroy()
 
     def login_screen(self):
         self.clear();self.account=None
-        frame=ttk.Frame(self,padding=40);frame.pack(expand=True)
-        ttk.Label(frame,text='Bienvenido al Sistema ABC',font=('Segoe UI',22,'bold')).pack(pady=15)
-        self.fields={}
-        for label,secret in [('Usuario',False),('Contraseña',True),('Empresa (registro)',False)]:
-            ttk.Label(frame,text=label).pack(anchor='w');entry=ttk.Entry(frame,width=45,show='•' if secret else '')
-            entry.pack(pady=(0,10));self.fields[label]=entry
-        self.kind=ttk.Combobox(frame,values=['Manufacturera','Comercializadora','Servicios','Otra'],state='readonly',width=42)
-        self.kind.set('Manufacturera');self.kind.pack(pady=10)
-        ttk.Button(frame,text='Iniciar sesión',command=lambda:self.authenticate(False)).pack(fill='x',pady=5)
-        ttk.Button(frame,text='Registrarse',command=lambda:self.authenticate(True)).pack(fill='x',pady=5)
+        self.title('NEXO-COST · Sistema ABC de Costeo')
+        self.fields=build_login(self,self.authenticate)
 
     def authenticate(self,register):
         try:
             name=self.fields['Usuario'].get();password=self.fields['Contraseña'].get()
-            self.account=(self.accounts.register(name,password,self.fields['Empresa (registro)'].get(),self.kind.get()) if register else self.accounts.login(name,password))
+            self.account=(self.accounts.register(name,password,self.fields['Empresa'].get(),self.fields['Rubro'].get()) if register else self.accounts.login(name,password))
             self.folder=self.accounts.workspace(self.account);self.state_data=read_state(self.folder)
-            self.workspace()
             self.legacy()
-        except Exception as exc:messagebox.showerror('Acceso',str(exc),parent=self)
+            self.clear()
+        except Exception as exc:messagebox.showerror('Acceso',str(exc),parent=(self.guide or self))
 
     def persist(self):save_state(self.folder,self.state_data)
 
     def workspace(self):
-        self.clear()
-        header=ttk.Frame(self,padding=12);header.pack(fill='x')
+        self.requests.cancel()
+        if self.guide is None:
+            self.guide=tk.Toplevel(self.classic or self)
+            self.guide.title('NEXO-COST · Preparar costeo con Nexi')
+            self.guide.geometry('1180x790')
+            self.guide.minsize(900,650)
+            self.guide.protocol('WM_DELETE_WINDOW',self.close_guide)
+        for child in self.guide.winfo_children():
+            child.destroy()
+        self.state_data.setdefault('proceso',uuid.uuid4().hex)
+        header=ttk.Frame(self.guide,padding=12);header.pack(fill='x')
         ttk.Label(header,text=f'Bienvenido, {self.account["nombre"]} · {self.account["empresa"]}',font=('Segoe UI',14,'bold')).pack(side='left')
         ttk.Button(header,text='Cerrar sesión',command=self.logout).pack(side='right')
         ttk.Button(header,text='Configuración IA',command=self.settings).pack(side='right',padx=8)
         ttk.Button(header,text='Pantalla clásica',command=self.legacy).pack(side='right')
-        body=ttk.PanedWindow(self,orient='horizontal');body.pack(fill='both',expand=True,padx=12,pady=8)
+        ttk.Button(header,text='Nuevo costeo',command=self.new_project).pack(side='right',padx=8)
+        body=ttk.PanedWindow(self.guide,orient='horizontal');body.pack(fill='both',expand=True,padx=12,pady=8)
         def initial_split(event):
-            if event.width>500 and not getattr(body,'split_ready',False):
+            if event.width>500 and len(body.panes())>1 and not getattr(body,'split_ready',False):
+                body.sashpos(0,int(event.width*.64))
                 body.split_ready=True
-                self.after_idle(lambda:body.sashpos(0,int(event.width*.64)) if body.winfo_exists() else None)
         body.bind('<Configure>',initial_split)
         workspace=ttk.Frame(body,width=740);workspace.pack_propagate(False);body.add(workspace,weight=3)
         self.tabs=ttk.Notebook(workspace);self.tabs.pack(fill='both',expand=True)
         sidebar=ttk.Frame(body,padding=10,width=370);sidebar.pack_propagate(False);body.add(sidebar,weight=2)
         prep=ttk.Frame(self.tabs,padding=12);self.tabs.add(prep,text='Llenar y validar datos de la empresa')
         controls=ttk.Frame(prep);controls.pack(fill='x')
-        actions=[('Descargar ficha',self.intake),('Confirmar datos',self.confirm_sources),
+        actions=[('Descargar ficha',self.intake),('Confirmar datos',self.confirm_sources),('Corregir perfil',self.edit_profile),
                  ('Adjuntar imagen',self.image),('Confirmar modelo',self.confirm_model),
                  ('Guardar plantilla final',self.template),('Continuar',self.continue_project)]
         for i,(text,fn) in enumerate(actions):
@@ -111,39 +128,34 @@ class NexoApp(BaseWindow):
         ttk.Label(selection,text='Modelo de costeo').pack(side='left',padx=(0,8))
         self.route=ttk.Combobox(selection,values=tuple(guided.ROUTES),state='readonly')
         self.route.pack(side='left',fill='x',expand=True)
-        self.route.set(self.state_data.get('ruta_recomendada',''))
+        self.route.set(self.state_data.get('ruta_seleccionada') or self.state_data.get('ruta_recomendada',''))
         ttk.Button(selection,text='Preparar',command=lambda:self.guard(self.model_one)).pack(side='left',padx=(6,0))
         if DND_FILES:
             prep.drop_target_register(DND_FILES)
-            prep.dnd_bind('<<Drop>>',lambda e:self.guard(lambda:self.attach(self.tk.splitlist(e.data))))
-        graph=ttk.Frame(prep);graph.pack(fill='both',expand=True,pady=8)
-        self.diagram=tk.Canvas(graph,height=280,bg='#F0FDFA',highlightthickness=0)
-        self.diagram.grid(row=0,column=0,sticky='nsew')
-        sx=ttk.Scrollbar(graph,orient='horizontal',command=self.diagram.xview);sx.grid(row=1,column=0,sticky='ew')
-        sy=ttk.Scrollbar(graph,command=self.diagram.yview);sy.grid(row=0,column=1,sticky='ns')
-        self.diagram.configure(xscrollcommand=sx.set,yscrollcommand=sy.set)
-        graph.rowconfigure(0,weight=1);graph.columnconfigure(0,weight=1)
-        self.chat=ChatView(sidebar,self.send,lambda:self.guard(self.attach),
-                           self.state_data.get('voz',False),self.save_voice)
+            prep.dnd_bind('<<Drop>>',lambda e:self.guard(lambda:self.attach(self.tk.splitlist(e.data)),replace=True))
+        from .nexobot_diagram import DiagramView
+        self.diagram_view=DiagramView(prep)
+        self.diagram_view.pack(fill='both',expand=True,pady=8)
+        self.diagram=self.diagram_view.canvas
+        self.chat=ChatView(sidebar,self.send,lambda:self.guard(self.attach,replace=True),
+                           self.state_data.get('voz',False),self.save_voice,self.stop_analysis)
         if DND_FILES:
             self.chat.canvas.drop_target_register(DND_FILES)
-            self.chat.canvas.dnd_bind('<<Drop>>',lambda e:self.guard(lambda:self.attach(self.tk.splitlist(e.data))))
+            self.chat.canvas.dnd_bind('<<Drop>>',lambda e:self.guard(lambda:self.attach(self.tk.splitlist(e.data)),replace=True))
         self.chat.pack(fill='both',expand=True)
         self.question=self.chat.entry
         for m in self.state_data['mensajes']:
             self.append(m['role'],m['text'],False,m.get('hora'))
         if not self.state_data['mensajes']:
-            rubro, examples=guided.sector(self.account['tipo'])
-            self.append('NexoBot',f'{self.account["empresa"]} · Rubro según el registro: {rubro}.\n\n'
-                        f'Revisaré {examples} para recomendar una ruta de costeo.\n\n'
-                        'Descargue y adjunte la ficha de empresa, o adjunte un Excel que ya contenga esa información.')
+            self.welcome()
         tools=ttk.Frame(sidebar);tools.pack(fill='x',pady=4)
+        ttk.Button(tools,text='Interpretar Excel',command=lambda:self.guard(self.interpret_sources)).pack(side='left')
         ttk.Button(tools,text='Buscar empresa',command=lambda:self.send(web=True)).pack(side='left')
         ttk.Button(tools,text='Revisar escenario',command=lambda:self.guard(self.scenario)).pack(side='left')
-        self.status=ttk.Label(sidebar,text=Client(self.accounts.root).usage_text(),wraplength=340);self.status.pack(anchor='w')
+        self.status=ttk.Label(sidebar,text=self.client.usage_text(),wraplength=340);self.status.pack(anchor='w')
         self.work=ttk.Frame(self.tabs,padding=12);self.tabs.add(self.work,text='Resultados del proyecto')
         toolbar=ttk.Frame(self.work);toolbar.pack(fill='x')
-        for index,(text,fn) in enumerate([('Cargar plantilla y calcular',self.calculate),('Modelo 1 compatible',self.legacy),('Migrar base anterior',self.migrate),('Nueva versión del modelo',self.new_version),('Exportar Excel',lambda:self.export('xlsx')),('Exportar Word',lambda:self.export('docx')),('Abrir proyecto o versión',self.open_version),('Nuevo proyecto',self.new_project),('Historial de periodos',self.open_history),('Restablecer entradas',self.restore_inputs)]):
+        for index,(text,fn) in enumerate([('Cargar plantilla y calcular',self.choose_template),('Modelo 1 compatible',self.legacy),('Migrar base anterior',self.migrate),('Nueva versión del modelo',self.new_version),('Exportar Excel',lambda:self.export('xlsx')),('Exportar Word',lambda:self.export('docx')),('Abrir proyecto o versión',self.open_version),('Historial de periodos',self.open_history),('Restablecer entradas',self.restore_inputs)]):
             ttk.Button(toolbar,text=text,command=lambda f=fn:self.guard(f)).grid(row=index//3,column=index%3,padx=3,pady=4,sticky='ew')
         for col in range(3):toolbar.columnconfigure(col,weight=1)
         navigation=ttk.Frame(self.work);navigation.pack(fill='x',pady=(10,0))
@@ -156,13 +168,19 @@ class NexoApp(BaseWindow):
         if self.state_data.get('fase')=='listo':self.tabs.select(self.work)
         if self.state_data.get('resultado'):self.show_results(self.state_data['resultado'])
 
-    def guard(self,fn):
-        if self.busy:return messagebox.showinfo('NexoBot','Espere a que termine el análisis.',parent=self)
+    def welcome(self):
+        rubro, examples=guided.sector(self.account['tipo'])
+        self.append('NexoBot',f'{self.account["empresa"]} · Rubro según el registro: {self.account["tipo"]}.\n\n'
+                    f'Revisaré {examples} para recomendar una ruta de costeo ({rubro}).\n\n'
+                    'Descargue y adjunte la ficha de empresa, o adjunte un Excel que ya contenga esa información.')
+
+    def guard(self,fn,replace=False):
+        if self.busy and not replace:return messagebox.showinfo('NexoBot','Espere a que termine el análisis.',parent=self.guide)
         try:fn()
         except Exception as exc:
             self.state_data['ultimo_error']=str(exc);self.persist()
             self.append('Aplicación',str(exc)+' Puede pedir a NexoBot que explique este error.')
-            messagebox.showerror('Revisar datos',str(exc),parent=self)
+            messagebox.showerror('Revisar datos',str(exc),parent=self.guide)
 
     def save_voice(self,value):
         self.state_data['voz']=value
@@ -177,107 +195,280 @@ class NexoApp(BaseWindow):
             self.persist()
 
     def background(self,fn,callback,stage='Analizando'):
-        self.busy=True
         self.chat.working(stage)
-        def run():
-            try:self.events.put((callback,fn(),None))
-            except Exception as exc:self.events.put((callback,None,str(exc)))
-        threading.Thread(target=run,daemon=True).start()
+        self.requests.start(fn,callback)
 
     def poll(self):
+        self.poll_timer=None
         try:
-            callback,value,error=self.events.get_nowait();self.busy=False
+            self.requests.drain(self.publish_progress,self.finish_request)
+        finally:
+            self.poll_timer=self.after(50 if self.busy else 120,self.poll)
+
+    def publish_progress(self,value):
+        if isinstance(value,dict):
+            self.chat.working(value['etapa'])
+        else:
+            self.chat.preview(value)
+
+    def finish_request(self,callback,value,error,started):
+        self.chat.working()
+        presented=perf_counter()
+        remote=callback is self.remote_callback
+        if remote:
+            self.remote_callback=None
+        try:
+            if error:
+                raise ValueError(error)
+            callback(value)
+            if remote:
+                self.state_data.pop('operacion_remota',None)
+                self.state_data.pop('ultimo_error_remoto',None)
+                self.persist()
+        except Exception as exc:
+            hint='\n\nEl perfil, el archivo y el modelo se conservan. Escriba «reintentar» para repetir solo esta consulta.' if remote else ''
+            if remote:
+                self.state_data['ultimo_error_remoto']=str(exc)
+            self.append('NexoBot',str(exc)+hint)
+        finally:
+            measure(self.accounts.root,'presentacion',presented)
+            measure(self.accounts.root,'solicitud',started)
+
+    def stop_analysis(self,announce=True):
+        if self.requests.cancel():
+            if self.remote_callback:
+                self.remote_callback=None
+                self.state_data.pop('operacion_remota',None)
             self.chat.working()
-            self.status.configure(text=Client(self.accounts.root).usage_text())
-            if error:self.append('NexoBot',error)
-            else:
-                try:callback(value)
-                except Exception as exc:self.append('NexoBot',str(exc))
-        except queue.Empty:pass
-        self.after(100,self.poll)
+            if announce:
+                self.append('NexoBot','Análisis detenido por el usuario')
 
     def intake(self):
-        path=filedialog.asksaveasfilename(defaultextension='.xlsx',initialfile='Ficha_empresa_ABC.xlsx',parent=self)
+        path=filedialog.asksaveasfilename(defaultextension='.xlsx',initialfile='Ficha_empresa_ABC.xlsx',parent=(self.guide or self))
         if path:
             guided.write_intake(path,self.account)
             self.append('NexoBot','La ficha está lista. Complete los datos del periodo y las listas correspondientes a su actividad.\n\nAdjunte la ficha completada y le indicaré qué datos están listos y cuáles faltan.')
 
     def attach(self,paths=None):
-        paths=paths or filedialog.askopenfilenames(filetypes=[('Excel','*.xlsx')],parent=self)
+        paths=paths or filedialog.askopenfilenames(filetypes=[('Excel','*.xlsx')],parent=self.guide)
         if not paths:return
+        self.stop_analysis(announce=False)
+        previous=self.state_data
+        contract=previous.get('contrato_pendiente')
+        if previous['fase']=='listo':
+            contract={key:previous[key] for key in ('project','version','model','plantilla') if key in previous}
+        self.state_data=fresh_state(previous,same_costing=True)
+        self.state_data['mensajes']=previous['mensajes']
+        self.state_data['context_start']=len(previous['mensajes'])
+        if contract:
+            self.state_data['contrato_pendiente']=contract
+        self.question.delete(0,'end')
+        self.route.set('')
+        self.diagram_view.set_model(None)
+        for page in self.results.tabs():
+            self.results.nametowidget(page).destroy()
+        self.sync_modules()
+        self.tabs.select(0)
+        self.persist()
+        paths=tuple(Path(path) for path in paths)
+        root, folder, account=self.accounts.root,self.folder,self.account
+
         def done(payload):
-            kind, sources, profile = payload
+            kind, value = payload
             if kind=='final':
-                self.calculate(paths[0])
+                self.state_data.update(contract)
+                self.state_data.pop('contrato_pendiente',None)
+                self.state_data['fase']='listo'
+                self.state_data['archivo_activo']=paths[0].name
+                self.persist()
+                self.review_template(paths[0],*value)
                 return
+            self.state_data.pop('contrato_pendiente',None)
+            self.state_data['archivo_activo']=paths[-1].name
+            self.persist()
             if kind=='clásico':
                 self.append('NexoBot','Identifiqué un Excel maestro del Modelo 1 compatible.\n\nEn la pantalla clásica, pulse Validar estructura. Después podrá importar a SQLite y ejecutar el costeo.')
                 self.legacy()
                 self.classic.show_home_screen()
-                self.classic.set_excel_paths(paths)
+                self.classic.set_excel_paths([str(path) for path in paths])
                 return
-            old_hashes={s['sha256'] for s in self.state_data['fuentes']}
-            if all(s['sha256'] in old_hashes for s in sources) and self.state_data.get('perfil_propuesto'):
-                self.show_profile(self.state_data['perfil_propuesto'])
-                return
-            if self.state_data['fase']=='listo':self.new_version()
-            names={s['archivo'] for s in sources}
-            existing={s['sha256']:s for s in self.state_data['fuentes'] if s['archivo'] not in names}
-            existing.update({s['sha256']:s for s in sources});self.state_data['fuentes']=list(existing.values())
-            self.state_data.pop('entradas_propuestas',None);self.state_data.pop('entradas_confirmadas',None)
-            self.state_data.pop('model',None)
-            self.diagram.delete('all')
-            self.state_data['fase']='fuentes';self.state_data['datos_confirmados']=False;self.state_data.pop('interpretacion',None);self.state_data.pop('perfil_propuesto',None);self.persist()
-            self.state_data['perfil_propuesto']=profile or guided.summarize_sources(self.state_data['fuentes'],self.account)
+            if len(paths)>1:
+                self.append('NexoBot',f'El archivo activo para la guía es {paths[-1].name}, el último de la selección.')
+            source,profile=value
+            self.state_data['fuentes']=[source]
+            if contract and contract.get('project'):
+                from ..nexobot.projects import next_version
+                self.state_data['project']=contract['project']
+                self.state_data['version']=next_version(folder,contract['project'],contract.get('version',1))
+            elif previous.get('project'):
+                self.state_data['project']=previous['project']
+                self.state_data['version']=previous.get('version',1)
+            self.state_data['perfil_propuesto']=profile or guided.summarize_sources([source],account)
+            source.pop('perfil_local',None)
             self.persist()
             self.show_profile(self.state_data['perfil_propuesto'])
-            if not profile:
-                self.send(question_override='Identifique el rubro por la actividad principal y revise las fuentes. Prepare el perfil con datos completos, periodos, objetos, sistema actual, evidencias y pendientes. Reserve la elección del modelo para después de confirmar.')
-        def inspect():
-            import shutil
-            kinds=[guided.workbook_kind(path) for path in paths]
-            if 'final' in kinds:
-                if len(paths)!=1:raise ValueError('Adjunte una sola plantilla final por consulta.')
-                return 'final',[],None
-            if 'clásico' in kinds:
-                if any(kind!='clásico' for kind in kinds):raise ValueError('Adjunte los Excel maestros en un grupo separado.')
-                return 'clásico',[],None
-            if kinds.count('ficha')>1:raise ValueError('Adjunte una sola ficha de empresa.')
-            directory=self.folder/'fuentes';directory.mkdir(exist_ok=True)
-            sources=[]
-            for p in paths:
-                source=inspect_excel(p)
-                target=directory/(source['sha256']+'.xlsx')
-                if not target.exists():shutil.copyfile(p,target)
-                sources.append(source)
-            profile=guided.read_intake(paths[kinds.index('ficha')]) if 'ficha' in kinds else None
-            return 'fuente',sources,profile
+
+        def inspect(request,_publish):
+            started=perf_counter()
+            path=paths[-1]
+            if path.suffix.lower()!='.xlsx':
+                raise ValueError('Adjunte un archivo .xlsx.')
+            data=path.read_bytes()
+            request.check()
+            book=openpyxl.load_workbook(BytesIO(data),read_only=True,data_only=False)
+            try:
+                kind=guided.classify_sheets(book.sheetnames)
+                if kind=='final':
+                    if len(paths)!=1:raise ValueError('Adjunte una sola plantilla final por consulta.')
+                    if not contract or not {'project','version','model'} <= contract.keys():
+                        raise ValueError('Genere o abra el proyecto de esta plantilla antes de adjuntarla.')
+                    measure(root,'excel',started,bytes=len(data))
+                    validation=perf_counter()
+                    review=guided.audit_template(None,account,contract['project'],contract['version'],
+                                                 book=book,check=request.check)
+                    measure(root,'validacion',validation)
+                    return kind,(review,data)
+                if kind=='clásico':
+                    for previous_path in paths[:-1]:
+                        request.check()
+                        if guided.workbook_kind(previous_path)!='clásico':
+                            raise ValueError('Adjunte los Excel maestros clásicos en un grupo separado.')
+                    measure(root,'excel',started,bytes=len(data))
+                    return kind,None
+                digest=sha256(data).hexdigest()
+                source=inspect_workbook(book,path.name,digest,request.check)
+                profile=guided.read_intake(None,book=book) if kind=='ficha' else None
+                request.check()
+                directory=folder/'fuentes'
+                directory.mkdir(exist_ok=True)
+                target=directory/(digest+'.xlsx')
+                if not target.exists():
+                    temp=directory/(uuid.uuid4().hex+'.tmp')
+                    try:
+                        temp.write_bytes(data)
+                        request.check()
+                        temp.replace(target)
+                    finally:
+                        temp.unlink(missing_ok=True)
+                measure(root,'excel',started,bytes=len(data))
+                return kind,(source,profile)
+            finally:
+                book.close()
         self.append('Usuario','Adjunté '+', '.join(Path(p).name for p in paths))
+        self.append('NexoBot','He recibido un nuevo archivo Excel. Analizaré esta información sin considerar los datos del archivo anterior.')
         self.background(inspect,done,'Identificando el archivo y revisando sus datos')
 
     def show_profile(self,profile):
         from ..nexobot.contracts import profile_text
         completed=profile.get('completos') or profile.get('evidencias') or []
         pending=profile.get('pendientes',[])
-        message=(f'Rubro: {profile.get("rubro") or guided.sector(self.account["tipo"])[0]}\n'
+        message=(f'Registro de la cuenta: {self.account["empresa"]} · {self.account["tipo"]}\n'
+                 f'Actividad o rubro del Excel: {profile.get("rubro") or "Sin dato confirmado"}\n'
                  +profile_text(profile)+'\n\nDatos informados\n'
                  +('\n'.join('• '+item for item in completed) or 'Por precisar'))
+        if profile.get('conflictos'):
+            message+='\n\nDatos contradictorios\n'+'\n'.join('• '+item for item in profile['conflictos'])
+        company=profile.get('empresa')
+        if company and self.company_differs(company):
+            message+='\n\nLa empresa del Excel difiere de la cuenta. Confirme esa diferencia o corrija el perfil antes de continuar.'
         if pending:
             message+='\n\nPuede completar la ficha o confirmar el perfil con esos pendientes. Al cargar la plantilla final, revisaré qué estimaciones tienen una base verificable.'
-        self.append('NexoBot',message+'\n\nPulse Confirmar datos si la ficha refleja su empresa. Entonces le mostraré las rutas y sus pros y contras.')
+        self.state_data['confirmacion']='datos'
+        if profile.get('sugerencias_ia'):
+            message+='\n\nSugerencias por verificar: '+str(profile['sugerencias_ia'])
+        self.append('NexoBot',message+'\n\nEscriba «confirmo» o pulse Confirmar datos si la ficha refleja su empresa. Entonces le mostraré las rutas y sus pros y contras.')
 
-    def confirm_sources(self):
+    def company_differs(self,company):
+        return normalized(company).replace(' ','')!=normalized(self.account['empresa']).replace(' ','')
+
+    def edit_profile(self):
+        from ..nexobot.source_profile import money_code, period_key
+        original=self.state_data.get('perfil_propuesto')
+        if not original or self.state_data['fase']=='listo':
+            raise ValueError('Adjunte una fuente para revisar su perfil antes de volver a preparar el modelo.')
+        window=tk.Toplevel(self.guide)
+        window.title('Corregir perfil del Excel')
+        form=ttk.Frame(window,padding=16)
+        form.pack(fill='both',expand=True)
+        entries={}
+        fields={'empresa':'Empresa','rubro':'Actividad o rubro','sistema_actual':'Sistema de referencia',
+                'moneda':'Moneda','periodos':'Periodo o periodos (separados por comas)'}
+        for key,title in fields.items():
+            ttk.Label(form,text=title).pack(anchor='w')
+            entry=ttk.Entry(form,width=55)
+            entry.pack(fill='x',pady=(0,8))
+            value=original.get(key,'')
+            entry.insert(0,', '.join(value) if isinstance(value,list) else value)
+            entries[key]=entry
+        def save():
+            if self.state_data.get('perfil_propuesto') is not original or self.busy:
+                window.destroy()
+                return
+            values={key:field.get().strip() for key,field in entries.items()}
+            raw=values['periodos']
+            values['periodos']=list(dict.fromkeys(period_key(part) for part in raw.split(','))) if raw else []
+            if '' in values['periodos']:
+                messagebox.showerror('Periodo','Indique periodos válidos, por ejemplo 2019-06.',parent=window)
+                return
+            if values['moneda']:
+                values['moneda']=money_code(values['moneda'])
+                if not values['moneda']:
+                    messagebox.showerror('Moneda','Indique un código de moneda válido, por ejemplo PEN.',parent=window)
+                    return
+            corrected=dict(original,**values)
+            changes={key:value for key,value in values.items() if value!=original.get(key)}
+            corrected['correcciones_usuario']={**original.get('correcciones_usuario',{}),**changes}
+            corrected['conflictos']=[item for item in original.get('conflictos',[])
+                                    if not any(item.startswith(title+':') and values[key] for key,title in fields.items())]
+            corrected['pendientes']=[title for key,title in fields.items() if not values[key]]
+            if not corrected['objetos']:
+                corrected['pendientes'].append('Objetos de costo')
+            self.state_data['perfil_propuesto']=corrected
+            self.state_data['datos_confirmados']=False
+            self.state_data['fase']='fuentes'
+            for key in ('perfil_confirmado','model','ruta_seleccionada','ruta_recomendada','alternativas',
+                        'entradas_propuestas','entradas_confirmadas'):
+                self.state_data.pop(key,None)
+            self.route.set('')
+            self.diagram_view.set_model(None)
+            window.destroy()
+            self.show_profile(corrected)
+        ttk.Button(form,text='Guardar correcciones',command=save).pack(anchor='e')
+
+    def interpret_sources(self):
+        if not self.state_data['fuentes']:
+            raise ValueError('Adjunte una ficha o fuente de Excel primero.')
+        self.send(question_override='Interprete las hojas del Excel activo. Identifique rubro, periodo, moneda, objetos y pendientes, distinguiendo los datos verificados de la información que falta por confirmar.',
+                  purpose='perfil')
+
+    def confirm_sources(self,confirmed=False):
         if not self.state_data['fuentes']:raise ValueError('Adjunte las fuentes primero.')
         if not self.state_data.get('perfil_propuesto'):raise ValueError('Pida a NexoBot analizar los archivos antes de confirmar.')
-        if messagebox.askyesno('Confirmar datos','¿Confirma la interpretación y los pendientes mostrados por NexoBot?',parent=self):
-            self.state_data['perfil_confirmado']={**self.state_data['perfil_propuesto'],'estado':'confirmado'}
+        profile=self.state_data['perfil_propuesto']
+        if profile.get('conflictos'):
+            self.edit_profile()
+            return
+        company=profile.get('empresa')
+        if company and self.company_differs(company):
+            confirmed=messagebox.askyesno('Empresa del Excel',
+                f'El Excel identifica a {company} y la cuenta está registrada como {self.account["empresa"]}. '
+                '¿Confirma usar los datos del Excel en este costeo?',parent=self.guide)
+            if not confirmed:
+                return
+        if confirmed or messagebox.askyesno('Confirmar datos','¿Confirma el perfil y los pendientes mostrados por Nexi?',parent=self.guide):
+            self.state_data['perfil_confirmado']={**profile,'estado':'confirmado'}
             self.state_data['datos_confirmados']=True;self.state_data['fase']='modelo'
+            self.state_data.pop('confirmacion',None)
             self.recommend_model()
 
     def recommend_model(self):
         route,message=guided.recommend(self.state_data['perfil_confirmado'],self.account['tipo'])
         self.state_data['ruta_recomendada']=route
         self.route.set(route)
+        aliases=(('directa','asignacion directa'),('modelo 1','por actividades','por procesos'),
+                 ('con centros','por centros','modelo con centros'))
+        self.state_data['alternativas']=[{'numero':number,'label':label,'ruta':label,'aliases':names}
+                                         for number,(label,names) in enumerate(zip(guided.ROUTES,aliases),1)]
         self.persist()
         self.append('NexoBot',message)
 
@@ -288,135 +479,474 @@ class NexoApp(BaseWindow):
             raise ValueError('Elija una ruta de costeo antes de preparar el diagrama.')
         if self.state_data['fase']=='listo':self.new_version()
         profile=self.state_data['perfil_confirmado']
-        model=guided.model_from_profile(profile,route)
+        self.state_data['ruta_seleccionada']=route
+        periods=profile['periodos']
+        if len(periods)>1 and self.state_data.get('periodo_seleccionado') not in periods:
+            from ..nexobot.source_profile import period_label
+            window=tk.Toplevel(self.guide)
+            window.title('Periodo del modelo')
+            frame=ttk.Frame(window,padding=14)
+            frame.pack(fill='both',expand=True)
+            ttk.Label(frame,text='Elija el periodo cuyos datos se trasladarán a la plantilla.').pack(anchor='w')
+            picker=ttk.Combobox(frame,values=[period_label(period) for period in periods],state='readonly',width=36)
+            picker.pack(fill='x',pady=8)
+            picker.current(0)
+            def accept():
+                if self.state_data.get('perfil_confirmado') is not profile or self.busy:
+                    window.destroy()
+                    return
+                self.state_data['periodo_seleccionado']=periods[picker.current()]
+                window.destroy()
+                self.guard(self.model_one)
+            ttk.Button(frame,text='Usar periodo',command=accept).pack(anchor='e')
+            return
+        if self.state_data.get('periodo_seleccionado') in periods:
+            profile={**profile,'periodos':[self.state_data['periodo_seleccionado']]}
+        self.state_data.pop('alternativas',None)
+        self.state_data.pop('confirmacion',None)
         self.state_data.pop('entradas_propuestas',None)
         self.state_data.pop('entradas_confirmadas',None)
-        self.state_data['fase']='modelo'
-        if model is not None and not self.state_data.get('imagen'):
-            self.state_data['model']=model
-            self.persist()
-            self.draw(model)
-            self.append('NexoBot',f'Preparé la ruta {route} con los elementos de su ficha. Los orígenes con varios destinos tendrán bases por completar.\n\nRevise el diagrama y pulse Confirmar modelo.')
+        self.state_data.pop('model',None)
+        self.state_data['fase']='modelo_seleccionado'
+        self.diagram_view.set_model(None)
+        rows,pending=[],[]
+        if profile.get('datos_fuente'):
+            from ..nexobot.source_model import build_from_source
+            model,rows,pending=build_from_source(profile,route,guided.ROUTES[route],self.state_data['fuentes'][-1]['sha256'])
+        elif profile.get('elementos'):
+            try:
+                model=guided.model_from_profile(profile,route)
+            except ValueError as exc:
+                model=None
+                pending=[str(exc)]
+        else:
+            model=None
+            pending=['Recursos y objetos de costo'+(' y sus actividades o centros' if len(guided.ROUTES[route])>2 else '')]
+        self.state_data['pendientes_modelo']=pending
+        if model is None:
+            self.append('NexoBot',f'Modelo seleccionado: {route}. Para preparar el diagrama hacen falta: '
+                        +'; '.join(pending)+'.\n\nComplete esos datos en la ficha o pida una interpretación adicional del Excel.')
             return
-        self.persist()
-        self.send(question_override=f'Prepare la ruta elegida {route} con recursos, actividades y objetos reales del perfil. Use el diagrama adjunto si lo hay. Identifique pendientes y termine pidiendo confirmar el modelo.')
+        self.state_data['model']=model
+        self.state_data['fase']='modelo_validacion'
+        self.state_data['entradas_propuestas']=rows
+        self.state_data['confirmacion']='modelo'
+        self.draw(model)
+        required=' → '.join(guided.ROUTES[route])
+        counts={kind:sum(node['type']==kind for node in model['nodes']) for kind in guided.ROUTES[route]}
+        available=', '.join(f'{count} {kind}' for kind,count in counts.items())
+        details='; '.join(pending) or 'No se detectaron entradas obligatorias pendientes en la propuesta.'
+        message=(f'Modelo seleccionado: {route}.\n\n'
+                 f'La ruta {required} distribuye los costos compartidos por los elementos del diagrama. '
+                 'Los costos directos identificados pueden ir directamente al objeto.\n\n'
+                 f'Disponible: {available} y {len(rows)} campos reutilizables del Excel.\n'
+                 f'Por completar o revisar: {details}.')
+        if profile.get('datos_fuente',{}).get('horas_oc'):
+            message+='\nLas horas verificadas se trasladan como inductores. Revise las bases de costos compartidos y los repartos de centros de apoyo.'
+        self.append('NexoBot',message+'\n\nRevise el diagrama y pulse Confirmar modelo.')
 
     def image(self):
-        path=filedialog.askopenfilename(filetypes=[('Imagen','*.png *.jpg *.jpeg *.webp')],parent=self)
+        path=filedialog.askopenfilename(filetypes=[('Imagen','*.png *.jpg *.jpeg *.webp')],parent=(self.guide or self))
         if path:
             import shutil
             target=self.folder/(uuid.uuid4().hex+Path(path).suffix.lower());shutil.copyfile(path,target)
             self.state_data['imagen']=str(target);self.persist()
             self.append('Usuario','Adjunté '+Path(path).name)
             if self.state_data.get('datos_confirmados') and self.state_data['fase']!='listo':
-                self.send(question_override='Identifique el tipo de modelo en la imagen, compárelo con el perfil confirmado y proponga las rutas que realmente se observan. Termine indicando qué debe confirmar el usuario.')
+                self.send(question_override='Identifique el tipo de modelo en la imagen, compárelo con el perfil confirmado y proponga las rutas que realmente se observan. Termine indicando qué debe confirmar el usuario.',purpose='modelo')
             else:
                 self.append('NexoBot','Puedo interpretar la imagen junto con los datos de la empresa.\n\nEscriba qué desea revisar o confirme primero los datos para elegir una ruta de costeo.')
 
-    def send(self,web=False,question_override=None):
+    def send(self,web=False,question_override=None,purpose=None):
         if self.busy:return
         question=question_override or self.question.get().strip() or ('Busque información pública de esta empresa y cite las fuentes.' if web else '')
         if not question:return
         if not question_override:
             self.question.delete(0,'end');self.append('Usuario',question)
-        context={'empresa':self.account['empresa'],'tipo':self.account['tipo'],'fase':self.state_data['fase'],'perfil_confirmado':self.state_data.get('perfil_confirmado'),'fuentes':self.state_data['fuentes'],'modelo':self.state_data.get('model'),'entradas_propuestas':self.state_data.get('entradas_propuestas'),'resultado':self.state_data.get('resultado'),'error_validacion':self.state_data.get('ultimo_error'),'historial':self.state_data['mensajes'][-8:]}
+        if not question_override and not web:
+            resolved=self.handle_local_choice(question)
+            if resolved is True:
+                return
+            if isinstance(resolved,str):
+                question=resolved
+            elif self.answer_known(question):
+                return
         from ..nexobot.local_answers import answer
-        context['nombre_registrado']=self.account['nombre']
-        context['escenario_calculado']=self.state_data.get('escenario_calculado')
         local=None if question_override or web else answer(question,self.state_data.get('resultado'))
         if local:
-            self.background(lambda:local,lambda value:self.append('NexoBot',value),'Consultando los resultados')
+            self.append('NexoBot',local)
             return
+        if not purpose:
+            words=normalized(question)
+            if web:
+                purpose='web'
+            elif self.state_data['fuentes'] and any(term in words for term in
+                    ('analiza el excel','analice el excel','analiza las fuentes','interpreta','rubro','que datos faltan')):
+                purpose='perfil'
+            elif self.state_data.get('datos_confirmados') and self.state_data['fase']!='listo' and any(
+                    term in words for term in ('prepara el modelo','propone un modelo','proponga','define el modelo')):
+                purpose='modelo'
+            else:
+                purpose='consulta'
         image=self.state_data.get('imagen')
-        def done(answer):
+        account,folder,root,client=self.account,self.folder,self.accounts.root,self.client
+        state=self.state_data.copy()
+        state['mensajes']=list(state['mensajes'])
+        state['fuentes']=state['fuentes'][-1:]
+        if not question_override:
+            state['mensajes']=state['mensajes'][:-1]
+
+        def query(request,publish):
+            started=perf_counter()
+            context=compact_context(account,state,purpose,question)
+            measure(root,'contexto',started)
+            result=client.ask(question,context,[image] if image else [],web,
+                              request_state=request,on_partial=publish,purpose=purpose)
+            request.check()
+            revised=None
+            if purpose=='perfil' and result.get('perfil_json') and state.get('perfil_propuesto'):
+                from ..nexobot.contracts import merge_profile_advice
+                revised,valid=merge_profile_advice(state['perfil_propuesto'],result['perfil_json'])
+                if not valid:
+                    raise ValueError('La interpretación adicional de OpenAI no tuvo el formato requerido. Se conservan las evidencias leídas del Excel.')
+            model=json.loads(result['modelo_json']) if result.get('modelo_json') and purpose=='modelo' and state.get('datos_confirmados') and state['fase']!='listo' else None
+            if model:
+                validate_model(model)
+            mapping_model=model or state.get('model')
+            rows=None
+            if result.get('datos_json') and mapping_model and state['fase']!='listo':
+                from ..nexobot.mappings import resolve
+                rows=resolve(json.loads(result['datos_json']),folder,state['fuentes'],mapping_model)
+            return result,model,rows,revised
+
+        def done(payload):
+            answer,model,rows,revised=payload
             reply=answer['respuesta'].strip()
-            pending='\n'.join('• Pendiente: '+p for p in answer['pendientes'])
+            pending='\n'.join('• Pendiente: '+p for p in answer.get('pendientes',[]) if isinstance(p,str))
             if pending:
                 body,sep,next_step=reply.rpartition('\n\n')
                 reply='\n\n'.join(filter(None,(body if sep else '',pending,next_step)))
+            import re
+            options=clean_options(answer.get('alternativas') or [])
+            in_workflow=(self.state_data.get('ruta_seleccionada') or
+                         any(option.get('ruta') for option in self.state_data.get('alternativas',[])))
+            if options and not in_workflow and purpose!='perfil':
+                self.state_data['alternativas']=options
+                labels={normalized(option['label']) for option in options}
+                reply='\n'.join(line for line in reply.splitlines() if not (
+                    re.match(r'^\s*(?:\d+[.)]|[•*-])\s*',line) and
+                    normalized(re.sub(r'^\s*(?:(?:\d+[.)]|[•*-])\s*)+','',line)) in labels
+                )).strip()
+                reply+='\n\n'+'\n'.join(f'{option["numero"]}. {option["label"]}' for option in options)
+                reply+='\n\nResponda con el número o nombre de la opción.'
+            elif not in_workflow and purpose!='perfil':
+                self.state_data.pop('alternativas',None)
             self.append('NexoBot',reply)
-            self.state_data['interpretacion']=answer
             if answer.get('escenario_json'):
                 from ..nexobot.scenarios import validate
                 proposal=validate(json.loads(answer['escenario_json']))
                 self.state_data['escenario_propuesto']=proposal
                 self.append('Aplicación','Hay un escenario propuesto. Revise sus supuestos y confirme con Revisar escenario propuesto. Su impacto todavía no se ha calculado.')
-            if answer.get('perfil_json') and self.state_data['fase']!='listo':
-                from ..nexobot.contracts import parse_profile
-                profile=parse_profile(answer['perfil_json'])
-                previous=self.state_data.get('perfil_propuesto')
-                self.state_data['perfil_propuesto']=profile
-                if previous!=profile:
-                    self.state_data['datos_confirmados']=False
-                    self.state_data['fase']='fuentes'
-                self.show_profile(profile)
-            if answer['modelo_json'] and self.state_data.get('datos_confirmados') and self.state_data['fase']!='listo':
-                model=json.loads(answer['modelo_json']);validate_model(model)
+            if revised:
+                self.state_data['perfil_propuesto']=revised
+                if not self.state_data.get('datos_confirmados'):
+                    self.show_profile(revised)
+            if model and self.state_data.get('datos_confirmados') and self.state_data['fase']!='listo':
                 self.state_data.pop('entradas_propuestas',None);self.state_data.pop('entradas_confirmadas',None)
-                self.state_data['model']=model;self.state_data['fase']='modelo';self.draw(model)
-                self.append('NexoBot','Revise el tipo de modelo y sus conexiones en el diagrama. Pulse Confirmar modelo cuando la ruta coincida con su proceso.')
-            if answer.get('datos_json') and self.state_data.get('model') and self.state_data['fase']!='listo':
-                from ..nexobot.mappings import resolve,describe
-                rows=resolve(json.loads(answer['datos_json']),self.folder,self.state_data['fuentes'],self.state_data['model'])
-                self.state_data['entradas_propuestas']=rows;self.state_data.pop('entradas_confirmadas',None);self.state_data['fase']='modelo'
+                self.state_data['model']=model;self.state_data['fase']='modelo_validacion';self.draw(model)
+                self.state_data['confirmacion']='modelo'
+                self.append('NexoBot','Revise el diagrama. Escriba «confirmo» o pulse Confirmar modelo cuando la ruta coincida con su proceso.')
+            if rows is not None and self.state_data.get('model') and self.state_data['fase']!='listo':
+                from ..nexobot.mappings import describe
+                occupied={(row['tabla'],row['elemento'],row['campo']) for row in self.state_data.get('entradas_propuestas',[])}
+                added=[row for row in rows if (row['tabla'],row['elemento'],row['campo']) not in occupied]
+                self.state_data.setdefault('entradas_propuestas',[]).extend(added)
+                self.state_data.pop('entradas_confirmadas',None)
                 self.append('Aplicación','Datos leídos de las celdas fuente para revisar antes de confirmar el modelo:\n'+describe(rows))
             self.state_data.pop('imagen',None);self.persist()
-            client=Client(self.accounts.root)
-            self.status.configure(text=client.usage_text())
+            self.status.configure(text=self.client.usage_text())
         stage='Buscando información pública' if web else 'Analizando el modelo adjunto' if image else 'Analizando la consulta'
-        self.background(lambda:Client(self.accounts.root).ask(question,context,[image] if image else [],web),done,stage)
+        self.state_data['operacion_remota']={'question_override':question,'purpose':purpose,'web':web}
+        self.remote_callback=done
+        self.background(query,done,stage)
+
+    def answer_known(self,question):
+        words=normalized(question)
+        if words in ('cual era el error','cual es el error','cual fue el error','que error hubo','que paso con la consulta'):
+            error=self.state_data.get('ultimo_error_remoto')
+            if error:
+                self.append('NexoBot',error+'\n\nEscriba «reintentar» para repetir esa consulta. También puede continuar con el modelo local.')
+                return True
+        if words in ('reintentar','reintentar consulta','reintentar la consulta'):
+            operation=self.state_data.get('operacion_remota')
+            if operation:
+                self.send(**operation)
+            else:
+                self.append('NexoBot','No hay una consulta remota pendiente de reintentar.')
+            return True
+        if words in ('que datos faltan','que me falta','datos pendientes','que falta completar'):
+            pending=self.state_data.get('pendientes_validacion')
+            if pending is None:
+                pending=self.state_data.get('perfil_propuesto',{}).get('pendientes')
+            if pending is not None:
+                details='\n'.join(f'• {item}' for item in pending)
+                self.append('NexoBot',('Datos pendientes:\n'+details if details else 'La revisión local no identificó campos pendientes.')+
+                            '\n\nRevise los datos del Excel activo antes de continuar.')
+                return True
+        if words in ('que excel esta activo','que archivo esta activo','cual es el excel activo'):
+            active=self.state_data.get('archivo_activo')
+            self.append('NexoBot',f'El Excel activo es {active}.' if active else 'Adjunte un Excel para iniciar la revisión.')
+            return True
+        return False
+
+    def handle_local_choice(self,question):
+        confirmation=self.state_data.get('confirmacion')
+        decision=affirmative(question)
+        if confirmation and decision is not None:
+            if decision:
+                action=self.confirm_sources if confirmation=='datos' else self.confirm_model
+                self.guard(lambda:action(confirmed=True))
+            else:
+                self.state_data.pop('confirmacion',None)
+                self.append('NexoBot','La confirmación queda pendiente. Revise los datos o el modelo y confirme cuando esté listo.')
+            return True
+        if decision is not None:
+            self.append('NexoBot','No hay una confirmación pendiente. Elija la acción que desea continuar en el flujo.')
+            return True
+        options=self.state_data.get('alternativas',[])
+        index=selected_option(question,options)
+        if index == -1:
+            hint=f'Elija una opción entre 1 y {len(options)}.' if options else 'No hay opciones pendientes. Consulte el modelo o adjunte el Excel.'
+            self.append('NexoBot',hint)
+            return True
+        if index is None:
+            return False
+        option=options[index]
+        if 'plantilla' in option:
+            action=option['plantilla']
+            if action=='manual':
+                self.guard(lambda:self.finish_estimates(()))
+            else:
+                self.guard(lambda:self.review_estimates(editing=action=='editar'))
+            return True
+        self.state_data.pop('alternativas',None)
+        self.persist()
+        if 'ruta' in option:
+            self.route.set(option['ruta'])
+            self.guard(self.model_one)
+            return True
+        self.append('NexoBot',f'Ha elegido la opción {index + 1} · {option["label"]}.')
+        return f'El usuario eligió «{option["label"]}» de la lista vigente. Continúe con esa opción.'
 
     def draw(self,model):
-        from ..nexobot.diagram import positions
-        self.diagram.delete('all');points=positions(model)
-        for e in model['edges']:
-            a,b=points[e['source']],points[e['target']];self.diagram.create_line(a[0]+85,a[1],b[0]-85,b[1],arrow='last',fill='#0F766E',width=2)
-        for node in model['nodes']:
-            x,y=points[node['id']];self.diagram.create_rectangle(x-85,y-35,x+85,y+35,fill='#CCFBF1',outline='#0F766E')
-            self.diagram.create_text(x,y,text=node['type']+' · '+node['name'],width=160,font=('Segoe UI',10))
-        self.diagram.configure(scrollregion=self.diagram.bbox('all'))
+        self.diagram_view.set_model(model)
 
-    def confirm_model(self):
+    def confirm_model(self,confirmed=False):
         if not self.state_data.get('datos_confirmados'):raise ValueError('Confirme primero la interpretación de los datos.')
         model=self.state_data.get('model');validate_model(model or {})
         if any('por definir' in n['name'].lower() for n in model['nodes']):raise ValueError('Indique los nombres reales de los elementos antes de confirmar.')
-        if messagebox.askyesno('Confirmar modelo','¿Confirma la descripción y las rutas del gráfico?',parent=self):
-            if self.state_data.get('entradas_propuestas'):
-                from ..nexobot.mappings import describe
-                if not messagebox.askyesno('Confirmar datos de la plantilla','Revise que cada dato corresponde al periodo, moneda y elemento correctos:\n\n'+describe(self.state_data['entradas_propuestas']),parent=self):return
-                self.state_data['entradas_confirmadas']=[{**r,'estado':'confirmada'} for r in self.state_data['entradas_propuestas']]
-            self.state_data['fase']='plantilla';self.state_data.setdefault('project',uuid.uuid4().hex);self.state_data.setdefault('version',1);self.persist()
-            self.append('NexoBot','Modelo confirmado. Prepararé la hoja de entradas para esa ruta.\n\nPulse Guardar plantilla final.')
+        if confirmed or messagebox.askyesno('Confirmar modelo','¿Confirma la descripción y las rutas del gráfico?',parent=(self.guide or self)):
+            self.state_data.setdefault('project',uuid.uuid4().hex)
+            self.state_data.setdefault('version',1)
+            self.prepare_template()
+
+    def template_profile(self):
+        profile=self.state_data.get('perfil_confirmado') or {}
+        period=self.state_data.get('periodo_seleccionado')
+        return {**profile,'periodos':[period]} if period in profile.get('periodos',[]) else profile
+
+    def prepare_template(self):
+        from ..nexobot.template_plan import propose
+        model=self.state_data['model']
+        profile=self.template_profile()
+        mappings=self.state_data.get('entradas_propuestas',[])
+        sources=self.state_data.get('fuentes',[])
+        cached=sources[-1] if sources else None
+        folder=self.folder
+        self.state_data['fase']='plantilla_preparando'
+        for field in ('confirmacion','alternativas','plan_plantilla','estimaciones_plantilla'):
+            self.state_data.pop(field,None)
+        self.persist()
+
+        def worker(request,publish):
+            context=profile
+            if cached and profile.get('version_lectura',0)<2:
+                candidate=folder/'fuentes'/(cached['sha256']+'.xlsx')
+                if candidate.exists():
+                    data=candidate.read_bytes()
+                    if sha256(data).hexdigest()==cached['sha256']:
+                        book=openpyxl.load_workbook(BytesIO(data),read_only=True,data_only=False)
+                        try:
+                            upgraded=inspect_workbook(book,cached['archivo'],cached['sha256'],request.check)['perfil_local']
+                            context={**context,'datos_fuente':upgraded['datos_fuente'],'archivo_fuente':cached['archivo']}
+                        finally:
+                            book.close()
+            def report(stage):
+                request.check()
+                publish({'etapa':stage})
+            confirmed=[{**row,'estado':'confirmada'} for row in mappings]
+            return propose(context,model,confirmed,report)
+
+        self.background(worker,self.prepared_template,'Revisando información disponible')
+
+    def prepared_template(self,plan):
+        from ..nexobot.template_plan import entry_report, selected_estimates
+        self.state_data['plan_plantilla']=plan
+        self.state_data['entradas_confirmadas']=plan['mappings']
+        proposed=selected_estimates(plan)
+        initial=entry_report(self.state_data['model'],self.template_profile(),plan['mappings'])
+        projected=entry_report(self.state_data['model'],self.template_profile(),plan['mappings'],proposed)
+        counts=initial['counts']
+        unresolved=sum(map(len,projected['missing'].values()))
+        lines=[f'Plantilla revisada: {counts["original"]} datos originales y {counts["calculado"]} derivados.',
+               f'Estimaciones propuestas: {len(proposed)}. Datos indispensables sin base suficiente: {unresolved}.']
+        if proposed:
+            initial_bases=len(initial['missing'].get('Inductores · valor',[]))
+            lines.append(f'Hay {initial_bases} bases que aún requieren revisión; {sum(r["tabla"]=="Inductores" for r in proposed)} tienen una propuesta respaldada.')
+            self.state_data['fase']='plantilla_revision'
+            choices=(('revisar','Revisar y aprobar las estimaciones propuestas'),
+                     ('editar','Modificar las estimaciones'),('manual','Completar los datos manualmente'))
+            self.state_data['alternativas']=[{'numero':i,'label':label,'plantilla':action}
+                                             for i,(action,label) in enumerate(choices,1)]
+            lines.extend(('',*(f'{i}. {label}.' for i,(_,label) in enumerate(choices,1)),
+                          '', 'Responda con una opción o pulse Guardar plantilla final para revisar.'))
+        else:
+            self.state_data['fase']='plantilla'
+            lines.extend(('', 'Pulse Guardar plantilla final. El archivo señalará los campos indispensables que aún requieren datos.' if unresolved
+                          else 'Pulse Guardar plantilla final.'))
+        self.append('NexoBot','\n'.join(lines))
+
+    def review_estimates(self,editing=False):
+        from .nexobot_estimates import EstimateReview
+        from ..nexobot.template_plan import selected_estimates, validate_distributions
+        plan=self.state_data.get('plan_plantilla')
+        if not plan or self.state_data['fase']!='plantilla_revision':
+            raise ValueError('No hay estimaciones pendientes de revisión.')
+        def approve():
+            estimates=selected_estimates(plan)
+            try:
+                validate_distributions(self.state_data['model'],(*plan['mappings'],*estimates))
+            except ValueError as exc:
+                messagebox.showerror('Validar estimaciones',str(exc),parent=window)
+                return
+            if messagebox.askyesno('Aprobar estimaciones',f'¿Aprueba incorporar las {len(estimates)} estimaciones revisadas al Excel?',
+                                   parent=window):
+                window.destroy()
+                self.guard(lambda:self.finish_estimates(estimates))
+        def manual():
+            window.destroy()
+            self.guard(lambda:self.finish_estimates(()))
+        def consult():
+            window.destroy()
+            self.guard(lambda:self.consult_estimates(plan))
+        window=EstimateReview(self.guide,plan,approve,manual,consult,editing=editing)
+
+    def consult_estimates(self,plan):
+        from ..nexobot.template_plan import selected_estimates
+        groups=[]
+        for group in plan['groups']:
+            if len(group['options'])>1:
+                groups.append({'grupo':group['id'],'origen':group['label'],'bases':[
+                    {'numero':i,'criterio':option['criterio'],'evidencia':option['rows'][0]['origen'][:240],
+                     'incertidumbre':option['rows'][0]['incertidumbre']}
+                    for i,option in enumerate(group['options'],1)
+                ]})
+        if not groups:
+            return
+        profile=self.template_profile()
+        client=self.client
+        context={'rubro':profile.get('rubro',''),'periodos':profile.get('periodos',[]),
+                 'modelo':self.state_data['model']['name'],'grupos':groups}
+        def run(request,publish):
+            return client.ask('Revisa las bases alternativas documentadas en bloque.',context,
+                              purpose='estimaciones',request_state=request,on_partial=publish)
+        def done(answer):
+            valid={group['grupo'] for group in groups}
+            choices={row.get('grupo'):row.get('base') for row in answer.get('criterios',[]) if isinstance(row,dict)}
+            for group in plan['groups']:
+                if group['id'] in valid and type(choices.get(group['id'])) is int and 1<=choices[group['id']]<=len(group['options']):
+                    group['selected']=choices[group['id']]-1
+            self.append('NexoBot',answer['respuesta']+f'\n\nLas {len(selected_estimates(plan))} estimaciones siguen pendientes de aprobación. Revise el conjunto.')
+            self.review_estimates()
+        self.background(run,done,'Consultando las bases alternativas')
+
+    def finish_estimates(self,estimates):
+        self.state_data['estimaciones_plantilla']=[{**row,'estado':'confirmada'} for row in estimates]
+        self.state_data['fase']='plantilla'
+        self.state_data.pop('alternativas',None)
+        self.persist()
+        self.template()
 
     def template(self):
+        from ..nexobot.template_plan import entry_report, filename
+        if self.state_data['fase']=='plantilla_preparando':
+            self.prepare_template()
+            return
+        if self.state_data['fase']=='plantilla_revision':
+            self.review_estimates()
+            return
         if self.state_data['fase'] not in ('plantilla','listo'):raise ValueError('Confirme el modelo antes de generar la plantilla.')
-        path=filedialog.asksaveasfilename(defaultextension='.xlsx',initialfile='Plantilla_ABC.xlsx',parent=self)
+        profile=self.template_profile()
+        period=next(iter(profile.get('periodos',[])),'') if len(profile.get('periodos',[]))==1 else ''
+        company=profile.get('empresa') or self.account['empresa']
+        path=filedialog.asksaveasfilename(defaultextension='.xlsx',initialfile=filename(company,period),
+                                          filetypes=[('Libro Excel','*.xlsx')],parent=(self.guide or self))
         if not path:return
-        from ..nexobot.diagram import export_png
-        export_png(self.state_data['model'],str(Path(path).with_suffix('.png')))
-        generate(path,self.account,self.state_data['project'],self.state_data['version'],self.state_data['model'],self.state_data.get('perfil_confirmado'),self.state_data.get('entradas_confirmadas',[]))
-        self.state_data['plantilla']=path;self.state_data['fase']='listo';self.persist();
-        from ..nexobot.projects import save_version
-        save_version(self.folder,self.state_data)
-        self.append('NexoBot',f'Plantilla guardada: {Path(path).name}\nModelo: {self.state_data["model"]["name"]}\n\nComplete las celdas amarillas y adjunte el Excel final aquí. Revisaré los datos y ejecutaré el costeo con los valores confirmados.')
+        model,project,version=(self.state_data[key] for key in ('model','project','version'))
+        mappings=self.state_data.get('entradas_confirmadas',[])
+        estimates=self.state_data.get('estimaciones_plantilla',[])
+        account=self.account
+        def prepare(request,publish):
+            from tempfile import TemporaryDirectory
+            from ..nexobot.diagram import export_png
+            with TemporaryDirectory() as temp:
+                excel=Path(temp)/'plantilla.xlsx'
+                png=excel.with_suffix('.png')
+                report=entry_report(model,profile,mappings,estimates)
+                publish({'etapa':'Validando la plantilla final'})
+                generate(excel,account,project,version,model,profile,mappings,estimates=estimates)
+                request.check()
+                export_png(model,str(png))
+                return excel.read_bytes(),png.read_bytes(),report
+        def save(payload):
+            from ..nexobot.source_profile import period_label
+            excel,png,report=payload
+            Path(path).write_bytes(excel)
+            Path(path).with_suffix('.png').write_bytes(png)
+            self.state_data['plantilla']=path;self.state_data['fase']='listo';self.persist()
+            from ..nexobot.projects import save_version
+            save_version(self.folder,self.state_data)
+            counts=report['counts']
+            pending=report['missing']
+            status='Pendiente de completar' if pending else 'Completa para el costeo ABC'
+            lines=[f'Plantilla guardada: {Path(path).name}',f'Empresa: {company}',
+                   f'Periodo: {period_label(period) if period else "Pendiente"}',f'Modelo: {model["name"]}',
+                   f'Originales reutilizados: {counts["original"]} · Calculados: {counts["calculado"]} · Estimaciones aprobadas: {counts["estimado"]}',
+                   f'Estado: {status}.']
+            if pending:
+                lines.extend(f'• {label}: {len(items)}' for label,items in pending.items())
+                lines.append('\nRevise los campos rojos. Las fuentes y los supuestos están dentro del Excel.')
+            self.append('NexoBot','\n'.join(lines))
+        self.background(prepare,save,'Preparando la plantilla y el diagrama')
 
     def continue_project(self):
         if self.state_data['fase']!='listo':raise ValueError('Guarde primero la plantilla confirmada.')
         self.tabs.select(self.work)
         self.legacy()
 
+    def choose_template(self):
+        self.guard(self.calculate,replace=True)
+
     def calculate(self,path=None):
-        if self.state_data['fase']!='listo':raise ValueError('Complete la preparación del modelo.')
-        path=path or filedialog.askopenfilename(filetypes=[('Plantilla Excel','*.xlsx')],parent=self)
-        if not path:return
-        project,version=(self.state_data[key] for key in ('project','version'))
-        def inspect():
-            data=Path(path).read_bytes()
-            return guided.audit_template(BytesIO(data),self.account,project,version),data
-        self.background(inspect,lambda result:self.review_template(path,*result),'Validando la plantilla final')
+        if self.state_data['fase']!='listo' and not self.state_data.get('contrato_pendiente'):
+            raise ValueError('Complete la preparación del modelo.')
+        path=path or filedialog.askopenfilename(filetypes=[('Plantilla Excel','*.xlsx')],parent=(self.guide or self))
+        if path:
+            self.attach((path,))
 
     def review_template(self,path,review,data):
         completed,missing,optional,estimates=review
+        self.state_data['pendientes_validacion']=[f'{label} ({sheet}!{cell})' for sheet,cell,label in (*missing,*optional)]
         def summarize(title,items):
             entries=[f'• {label} ({sheet}!{cell})' for sheet,cell,label in items[:15]]
             if len(items)>15:entries.append(f'… y {len(items)-15} celdas más.')
@@ -430,38 +960,51 @@ class NexoApp(BaseWindow):
                 return
             self.append('NexoBot',summary+'\n\nRevise los valores estimados en la confirmación. Los aplicaré a una copia y conservaré su procedencia.')
             details='\n'.join(f'{sheet}!{cell}: {value} · {basis}' for sheet,cell,value,basis in estimates)
-            if not messagebox.askyesno('Confirmar supuestos ABC',details+'\n\n¿Confirma aplicar estos valores a una copia de la plantilla?',parent=self):
+            if not messagebox.askyesno('Confirmar supuestos ABC',details+'\n\n¿Confirma aplicar estos valores a una copia de la plantilla?',parent=(self.guide or self)):
                 self.append('NexoBot','Complete las celdas pendientes y vuelva a adjuntar el Excel.')
                 return
+            self.state_data['supuestos_confirmados']=estimates
+            self.persist()
             covered={(sheet,cell) for sheet,cell,_,_ in estimates}
             if any((sheet,cell) not in covered for sheet,cell,_ in missing):
-                save_as=filedialog.asksaveasfilename(defaultextension='.xlsx',initialfile='Plantilla_ABC_revisada.xlsx',parent=self)
+                save_as=filedialog.asksaveasfilename(defaultextension='.xlsx',initialfile='Plantilla_ABC_revisada.xlsx',parent=(self.guide or self))
                 if save_as and Path(save_as).resolve()==Path(path).resolve():
                     raise ValueError('Elija otro nombre para conservar la plantilla adjunta.')
                 if save_as:
-                    guided.apply_estimates(BytesIO(data),save_as,estimates)
-                    self.append('NexoBot','Guardé una copia con los supuestos confirmados.\n\nComplete los datos requeridos restantes y adjunte esa copia.')
+                    def fill(request,_publish):
+                        output=BytesIO()
+                        request.check()
+                        guided.apply_estimates(BytesIO(data),output,estimates)
+                        return output.getvalue()
+                    def save(filled):
+                        Path(save_as).write_bytes(filled)
+                        self.append('NexoBot','Guardé una copia con los supuestos confirmados.\n\nComplete los datos requeridos restantes y adjunte esa copia.')
+                    self.background(fill,save,'Preparando una copia con los supuestos')
                 return
         else:
             estimates=[]
             self.append('NexoBot',summary+'\n\nConfirme el cálculo con los datos informados.' if optional
                         else summary+'\n\nProcesaré el costeo y abriré los resultados.')
             if optional and not messagebox.askyesno('Confirmar cálculo ABC',
-                    '¿Desea calcular el costeo ABC con los datos disponibles y mostrar como pendientes los datos contables faltantes?',parent=self):
+                    '¿Desea calcular el costeo ABC con los datos disponibles y mostrar como pendientes los datos contables faltantes?',parent=(self.guide or self)):
                 return
         self.process_template(data,estimates)
 
     def process_template(self,data,estimates):
         from tempfile import TemporaryDirectory
         project,version,model=(self.state_data[key] for key in ('project','version','model'))
-        def calculate_workbook():
+        account,root=self.account,self.accounts.root
+        def calculate_workbook(request,_publish):
+            started=perf_counter()
             with TemporaryDirectory() as temp:
                 candidate=Path(temp)/'entradas.xlsx'
                 if estimates:
                     guided.apply_estimates(BytesIO(data),candidate,estimates)
                 else:
                     candidate.write_bytes(data)
-                result=load_and_calculate(candidate,self.account,project,version,model)
+                request.check()
+                result=load_and_calculate(candidate,account,project,version,model)
+                measure(root,'calculo',started)
                 return result,candidate.read_bytes()
         self.background(calculate_workbook,self.save_calculation,'Procesando las asignaciones ABC')
 
@@ -541,7 +1084,7 @@ class NexoApp(BaseWindow):
             if tree.identify('region',event.x,event.y)!='cell' or tree.identify_column(event.x)!='#1':return
             item=tree.identify_row(event.y)
             if not item:return
-            row=rows[int(item)];window=tk.Toplevel(self);window.title('Detalle del registro');window.geometry('700x480')
+            row=rows[int(item)];window=tk.Toplevel(self.guide or self);window.title('Detalle del registro');window.geometry('700x480')
             text=tk.Text(window,wrap='word',font=('Segoe UI',11),padx=16,pady=12);text.pack(fill='both',expand=True)
             text.insert('1.0','\n\n'.join(f'{k}: {v}' for k,v in row.items()));text.configure(state='disabled')
             ttk.Button(window,text='Cerrar',command=window.destroy).pack(pady=8)
@@ -582,7 +1125,7 @@ class NexoApp(BaseWindow):
                     if t.identify_column(event.x)!='#1':return
                     item=t.identify_row(event.y)
                     if not item:return
-                    window=tk.Toplevel(self);window.title('Datos · '+n);window.geometry('650x440')
+                    window=tk.Toplevel(self.guide or self);window.title('Datos · '+n);window.geometry('650x440')
                     text=tk.Text(window,wrap='word',font=('Segoe UI',11),padx=12,pady=12);text.pack(fill='both',expand=True)
                     text.insert('1.0','\n\n'.join(f'{labels.get(k,k)}: {v if v is not None else "Pendiente"}' for k,v in zip(h,data[int(item)-1])))
                     text.configure(state='disabled')
@@ -598,7 +1141,7 @@ class NexoApp(BaseWindow):
             if display[col] not in headers:return
             col=headers.index(display[col])
         if headers[col] not in editable:return
-        value=simpledialog.askstring('Simulación',f'Nuevo valor de {headers[col]}:',parent=self)
+        value=simpledialog.askstring('Simulación',f'Nuevo valor de {headers[col]}:',parent=(self.guide or self))
         if value is None:return
         from ..nexobot.model import number
         value=number(value,headers[col]) if value.strip() else None
@@ -627,7 +1170,7 @@ class NexoApp(BaseWindow):
         from ..nexobot.projects import versions
         choices=versions(self.folder)
         if not choices:raise ValueError('Todavía no hay versiones guardadas.')
-        window=tk.Toplevel(self);window.title('Proyectos y versiones')
+        window=tk.Toplevel(self.guide or self);window.title('Proyectos y versiones')
         box=ttk.Combobox(window,values=[label for label,p in choices],state='readonly',width=80);box.pack(padx=20,pady=20);box.current(0)
         def choose():
             self.state_data=json.loads(choices[box.current()][1].read_text(encoding='utf-8'));self.persist();window.destroy();self.workspace()
@@ -638,7 +1181,7 @@ class NexoApp(BaseWindow):
         if not self.state_data.get('project'):raise ValueError('No hay proyecto confirmado.')
         records=history(self.folder,self.state_data['project'],self.state_data['version'])
         if not records:raise ValueError('Todavía no hay ejecuciones guardadas.')
-        window=tk.Toplevel(self);window.title('Periodos y ejecuciones')
+        window=tk.Toplevel(self.guide or self);window.title('Periodos y ejecuciones')
         box=ttk.Combobox(window,values=[f'{r["periodo"]} · {r["fecha"]} · ejecución {r["id"]}' for r in records],state='readonly',width=80);box.pack(padx=20,pady=20);box.current(0)
         def choose():
             model,data,result=load_run(self.folder,self.state_data['project'],self.state_data['version'],records[box.current()]['id'])
@@ -652,14 +1195,15 @@ class NexoApp(BaseWindow):
         ttk.Button(window,text='Abrir ejecución',command=lambda:self.guard(choose)).pack(pady=12)
 
     def new_project(self):
-        if not messagebox.askyesno('Nuevo proyecto','¿Crear un proyecto independiente para esta empresa?',parent=self):return
-        self.state_data={'fase':'fuentes','fuentes':[],'mensajes':[],'voz':self.state_data.get('voz',False)}
+        if not messagebox.askyesno('Nuevo costeo','¿Iniciar un nuevo costeo independiente? Los proyectos guardados seguirán disponibles.',parent=(self.guide or self)):return
+        self.stop_analysis(announce=False)
+        self.state_data=fresh_state(self.state_data)
         self.persist();self.workspace()
 
     def export(self,extension):
         result=self.state_data.get('resultado')
         if not result:raise ValueError('Ejecute primero los cálculos.')
-        path=filedialog.asksaveasfilename(defaultextension='.'+extension,parent=self)
+        path=filedialog.asksaveasfilename(defaultextension='.'+extension,parent=(self.guide or self))
         if not path:return
         from ..nexobot.exports import export_excel,export_word
         if extension=='xlsx':export_excel(path,result)
@@ -673,36 +1217,80 @@ class NexoApp(BaseWindow):
         path=self.state_data.get('entrada_actual')
         if not proposal or not path:raise ValueError('Importe una plantilla y solicite a NexoBot un escenario antes de simular.')
         lines=[proposal['supuestos'],*[' · '.join(str(c[k]) for k in ('tabla','elemento','campo','variacion_porcentual'))+' %' for c in proposal['cambios']]]
-        if not messagebox.askyesno('Confirmar supuestos del escenario','\n\n'.join(lines)+'\n\n¿Calcular este escenario en una copia independiente?',parent=self):return
-        from ..nexobot.scenarios import run
-        result=run(path,self.folder,self.account,self.state_data['project'],self.state_data['version'],self.state_data['model'],proposal)
-        self.state_data['escenario_calculado']=result;self.persist()
-        frame=ttk.Frame(self.results);self.results.add(frame,text='Escenario calculado')
-        ttk.Label(frame,text=proposal['supuestos'],wraplength=650).pack(anchor='w',padx=8,pady=8)
-        self.result_table(frame,result['comparacion']);self.tabs.select(self.work);self.results.select(frame)
-        self.append('Aplicación','Escenario calculado en una copia.\n'+'\n'.join(f'{r["Objeto"]}: costo base {r["Costo base"]}; escenario {r["Costo escenario"]}; variación {r["Variación del costo"]}.' for r in result['comparacion']))
+        if not messagebox.askyesno('Confirmar supuestos del escenario','\n\n'.join(lines)+'\n\n¿Calcular este escenario en una copia independiente?',parent=(self.guide or self)):return
+        account,folder,root=self.account,self.folder,self.accounts.root
+        project,version,model=(self.state_data[key] for key in ('project','version','model'))
+        def calculate(request,_publish):
+            from tempfile import TemporaryDirectory
+            from ..nexobot.scenarios import run
+            started=perf_counter()
+            with TemporaryDirectory() as temp:
+                result=run(path,temp,account,project,version,model,proposal)
+                request.check()
+                scenario=next((Path(temp)/project/str(version)/'escenarios').iterdir())
+                data=(scenario/'entradas.xlsx').read_bytes()
+            measure(root,'calculo',started)
+            return result,data
+        def save(payload):
+            result,data=payload
+            destination=folder/project/str(version)/'escenarios'/uuid.uuid4().hex
+            destination.mkdir(parents=True)
+            (destination/'entradas.xlsx').write_bytes(data)
+            (destination/'resultado.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+            self.state_data['escenario_calculado']=result;self.persist()
+            frame=ttk.Frame(self.results);self.results.add(frame,text='Escenario calculado')
+            ttk.Label(frame,text=proposal['supuestos'],wraplength=650).pack(anchor='w',padx=8,pady=8)
+            self.result_table(frame,result['comparacion']);self.tabs.select(self.work);self.results.select(frame)
+            self.append('Aplicación','Escenario calculado en una copia.\n'+'\n'.join(f'{r["Objeto"]}: costo base {r["Costo base"]}; escenario {r["Costo escenario"]}; variación {r["Variación del costo"]}.' for r in result['comparacion']))
+        self.background(calculate,save,'Calculando el escenario')
 
     def settings(self):
-        window=tk.Toplevel(self);window.title('Configuración IA');window.geometry('540x380')
-        budget=ttk.Entry(window);budget.insert(0,str(Client(self.accounts.root).config['budget']))
-        ttk.Label(window,text='Presupuesto mensual estimado en dólares').pack(pady=10);budget.pack()
-        ttk.Label(window,text='Es una referencia para avisos. No bloquea consultas ni reduce la capacidad de NexoBot.',wraplength=490).pack(padx=20,pady=12)
-        usage=ttk.Label(window,text='',wraplength=490);usage.pack(padx=20,pady=8)
-        def refresh():
-            if window.winfo_exists():
-                usage.configure(text=Client(self.accounts.root).usage_text());self.after(2000,refresh)
-        refresh()
-        ttk.Label(window,text='Estimación local de esta instalación; no es el saldo ni la factura de OpenAI Billing.',wraplength=490).pack(padx=20,pady=8)
+        window=tk.Toplevel(self.guide or self)
+        window.title('Configuración IA')
+        window.geometry('550x430')
+        self.client.reload()
+        form=ttk.Frame(window,padding=18)
+        form.pack(fill='both',expand=True)
+        form.columnconfigure(1,weight=1)
+        entries={}
+        for row,(key,label) in enumerate((
+            ('model','Modelo de OpenAI'),('budget','Presupuesto mensual (US$)'),
+            ('input_price','Entrada (US$ / millón de tokens)'),('cached_input_price','Entrada en caché (US$ / millón)'),
+            ('output_price','Salida (US$ / millón de tokens)'),
+        )):
+            ttk.Label(form,text=label).grid(row=row,column=0,sticky='w',pady=4)
+            entry=ttk.Entry(form)
+            entry.insert(0,str(self.client.config[key]))
+            entry.grid(row=row,column=1,sticky='ew',padx=(12,0),pady=4)
+            entries[key]=entry
+        ttk.Label(form,text='Elija un modelo que admita Responses, salidas estructuradas e imágenes. Si lo cambia, actualice sus tarifas de referencia.',
+                  wraplength=495).grid(row=5,column=0,columnspan=2,sticky='w',pady=10)
+        ttk.Label(form,text=self.client.usage_text(),wraplength=495).grid(row=6,column=0,columnspan=2,sticky='w',pady=(0,8))
+        ttk.Label(form,text='Estimación local para avisos. No limita las consultas ni representa la factura de OpenAI.',
+                  wraplength=495).grid(row=7,column=0,columnspan=2,sticky='w')
         def save():
             try:
-                amount=float(budget.get())
                 import math
-                if not math.isfinite(amount) or amount<=0:raise ValueError('Use un presupuesto mayor que cero.')
-                client=Client(self.accounts.root);client.config['budget']=amount
-                (self.accounts.root/'nexobot.json').write_text(json.dumps(client.config),encoding='utf-8')
-                self.status.configure(text=client.usage_text());window.destroy()
+                import re
+                config=dict(self.client.config)
+                model=entries['model'].get().strip()
+                if not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,150}',model) or model.startswith('sk-'):
+                    raise ValueError('Escriba un identificador válido de modelo.')
+                config['model']=model
+                for key in ('budget','input_price','cached_input_price','output_price'):
+                    amount=float(entries[key].get())
+                    if not math.isfinite(amount) or amount<0 or (key=='budget' and amount==0):
+                        raise ValueError('El presupuesto debe ser positivo y las tarifas no pueden ser negativas.')
+                    config[key]=amount
+                path=self.accounts.root/'nexobot.json'
+                temp=path.with_suffix('.tmp')
+                temp.write_text(json.dumps(config),encoding='utf-8')
+                temp.replace(path)
+                self.client.reload()
+                self.status.configure(text=self.client.usage_text())
+                window.destroy()
             except Exception as exc:messagebox.showerror('Configuración',str(exc),parent=window)
-        ttk.Button(window,text='Guardar',command=save).pack(pady=15)
+        ttk.Button(form,text='Guardar',command=save).grid(row=8,column=1,sticky='e',pady=12)
 
     def new_version(self):
         from ..nexobot.projects import next_version
@@ -725,36 +1313,59 @@ class NexoApp(BaseWindow):
             classic.nombre_registrado=self.account['nombre']
             classic.title(f'Sistema ABC · {self.account["empresa"]}')
             classic.protocol('WM_DELETE_WINDOW',self.close_session)
-            install(classic,guide=self.open_guide,account_root=self.accounts.root)
+            install(classic,guide=self.open_guide,account_root=self.accounts.root,client=self.client)
             ttk.Button(classic.header_frame,text='Cerrar sesión',command=self.logout).grid(row=2,column=3,sticky='e',padx=8,pady=(0,6))
             self.classic=classic
         self.classic.deiconify()
         self.classic.lift()
         self.withdraw()
+        if self.guide:
+            self.close_guide()
 
     def open_guide(self,attach=False):
-        self.deiconify()
-        self.lift()
+        if self.guide is None:
+            self.workspace()
+        self.guide.deiconify()
+        self.guide.lift()
         if attach:
-            self.guard(self.attach)
+            self.guard(self.attach,replace=True)
+
+    def close_guide(self):
+        self.stop_analysis(announce=False)
+        self.persist()
+        if self.guide is not None:
+            for child in self.guide.winfo_children():
+                if isinstance(child,tk.Toplevel):
+                    child.destroy()
+            self.guide.withdraw()
+        if self.classic:
+            self.classic.deiconify()
+            self.classic.lift()
+
+    def destroy_guide(self):
+        self.stop_analysis(announce=False)
+        if self.guide is not None:
+            self.guide.destroy()
+            self.guide=None
 
     def migrate(self):
-        if not messagebox.askyesno('Asignación de datos','¿Confirma que los datos Frenosa anteriores pertenecen a esta cuenta?',parent=self):return
-        path=filedialog.askopenfilename(filetypes=[('Base SQLite','*.sqlite')],parent=self)
+        if not messagebox.askyesno('Asignación de datos','¿Confirma que los datos Frenosa anteriores pertenecen a esta cuenta?',parent=(self.guide or self)):return
+        path=filedialog.askopenfilename(filetypes=[('Base SQLite','*.sqlite')],parent=(self.guide or self))
         if path:
             directory=self.folder/'frenosa'
             target=directory/'modelo1.sqlite'
             if self.classic or target.exists():
                 target=directory/'migrado'/'modelo1.sqlite'
             migrate_legacy(path,target)
+            self.destroy_guide()
             if self.classic:
                 self.classic.destroy()
                 self.classic=None
-            messagebox.showinfo('Migración','Base copiada y respaldo creado.',parent=self)
+            messagebox.showinfo('Migración','Base copiada y respaldo creado.',parent=(self.guide or self))
             self.legacy()
 
     def logout(self):
-        if self.busy:return messagebox.showinfo('NexoBot','Espere a que termine la consulta antes de cerrar sesión.',parent=self.classic or self)
+        self.destroy_guide()
         self.persist()
         if self.classic:
             self.classic.destroy()

@@ -2,12 +2,12 @@
 from collections import defaultdict
 from decimal import Decimal
 from statistics import median
-from unicodedata import normalize
 
 import openpyxl
 from openpyxl.styles import Font, PatternFill
 
 from .model import number, validate_model
+from .sectors import general_sector
 
 
 ROUTES = {
@@ -19,14 +19,12 @@ ELEMENT_SHEETS = {"EC": "Recursos", "CA": "Centros", "AC": "Actividades", "OC": 
 
 
 def sector(kind):
-    kind = ''.join(c for c in normalize("NFD", kind.casefold()) if c.isascii())
-    if any(word in kind for word in ("manufactur", "industrial", "fabric")):
-        return "Manufactura", "procesos de producción, consumos y productos"
-    if any(word in kind for word in ("comerc", "distribuc", "venta")):
-        return "Comercio", "compras, almacén, ventas y líneas de producto"
-    if "servicio" in kind:
-        return "Servicios", "horas, tareas y servicios prestados"
-    return "Por precisar", "actividad principal, procesos y productos o servicios"
+    category = general_sector(kind)
+    examples = {'Manufactura': 'procesos de producción, consumos y productos',
+                'Comercio': 'compras, almacén, ventas y líneas de producto',
+                'Servicios': 'horas, tareas y servicios prestados',
+                'Por precisar': 'actividad principal, procesos y productos o servicios'}
+    return category, examples[category]
 
 
 def write_intake(path, account):
@@ -35,7 +33,7 @@ def write_intake(path, account):
     sheet.title = "Ficha ABC"
     kind, examples = sector(account["tipo"])
     sheet.append(["Empresa", "Rubro", "Periodo", "Moneda", "Sistema actual"])
-    sheet.append([account["empresa"], kind if kind != "Por precisar" else None, None, None, None])
+    sheet.append([account["empresa"], account["tipo"], None, None, None])
     instructions = work.create_sheet("Instrucciones")
     instructions.append(["Qué registrar"])
     instructions.append([f"Para este rubro indique {examples}."])
@@ -66,33 +64,42 @@ def workbook_kind(path):
         raise ValueError("Adjunte un archivo .xlsx.")
     book = openpyxl.load_workbook(path, read_only=True)
     try:
-        sheets = set(book.sheetnames)
-        if {"Identidad", "Modelo"} & sheets and {"Recursos", "Inductores", "Objetos"} <= sheets:
-            return "final"
-        if "Ficha ABC" in sheets:
-            return "ficha"
-        if {"Empresa", "Modelos_Costeo", "Compras"} <= sheets and {"Periodo", "Periodos"} & sheets:
-            return "clásico"
-        return "fuente"
+        return classify_sheets(book.sheetnames)
     finally:
         book.close()
 
 
+def classify_sheets(sheetnames):
+    sheets = set(sheetnames)
+    if {"Identidad", "Modelo"} & sheets and {"Recursos", "Inductores", "Objetos"} <= sheets:
+        return "final"
+    if "Ficha ABC" in sheets:
+        return "ficha"
+    if {"Empresa", "Modelos_Costeo", "Compras"} <= sheets and {"Periodo", "Periodos"} & sheets:
+        return "clásico"
+    return "fuente"
+
 def summarize_sources(sources, account):
-    """An immediate, strictly local profile for Excel files without the intake format."""
-    kind, _ = sector(account["tipo"])
+    """Presenta la información leída del Excel, separada de los datos de la cuenta."""
+    local=sources[-1].get('perfil_local') if sources else None
+    if local:
+        return local
     evidence = [f'{source["archivo"]} / {sheet["hoja"]}: {sheet["filas"]} filas con datos'
                 for source in sources for sheet in source["hojas"] if sheet["filas"]]
+    empty = [f'{sheet["hoja"]} · {field}'
+             for source in sources for sheet in source["hojas"] for field in sheet.get("campos_sin_valor", [])]
     return {
-        "empresa": account["empresa"], "rubro": kind, "sistema_actual": "Por confirmar",
+        "empresa": "", "rubro": "", "sistema_actual": "",
         "moneda": "desconocido", "periodos": [], "objetos": [], "completos": evidence[:12],
-        "pendientes": ["Periodo y moneda", "Sistema actual", "Elementos y bases del modelo"],
+        "pendientes": ["Confirmar periodo y moneda", "Confirmar sistema y elementos de costeo", *empty[:15]],
         "evidencias": [source["archivo"] for source in sources],
     }
 
 
-def read_intake(path):
-    book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+def read_intake(path, book=None):
+    own_book = book is None
+    if own_book:
+        book = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         company, kind, period, currency, system = next(
             book["Ficha ABC"].iter_rows(min_row=2, max_row=2, max_col=5, values_only=True),
@@ -117,28 +124,39 @@ def read_intake(path):
             "pendientes": missing, "completos": completed, "evidencias": ["Ficha ABC y listas del Excel adjunto"],
         }
     finally:
-        book.close()
+        if own_book:
+            book.close()
 
 
 def recommend(profile, company_type):
     kind = sector(profile.get("rubro") or company_type)[0]
     elements = profile.get("elementos", {})
+    source=profile.get('datos_fuente',{})
     direct, activities, centers = ROUTES
-    if elements.get("CA") and elements.get("AC"):
+    if source.get('centros') and source.get('horas_oc') and (source.get('departamentos') or source.get('bases')):
+        selected=centers
+        reason=("El Excel registra centros de costos, bases de reparto y horas por centro y objeto. "
+                "La ruta con centros permite separar los costos compartidos de la actividad que finalmente atiende cada objeto.")
+    elif elements.get("CA") and elements.get("AC"):
         selected = centers
         reason = "La ficha identifica centros y actividades: conviene medir primero el consumo de cada área."
-    elif not elements.get("AC") and (elements.get("EC") or kind == "Comercio"):
+    elif not (elements.get("AC") or source.get('actividades') or source.get('horas_oc')) and (
+            elements.get("EC") or kind == "Comercio"):
         selected = direct
         reason = "La información disponible permite empezar con recursos atribuibles a líneas u objetos de costo. Verifique que no queden costos compartidos sin una base."
     else:
         selected = activities
         reason = "La ruta por actividades permite explicar cómo los procesos consumen recursos y cómo ese costo llega a cada objeto."
     return selected, (
-        f"Recomendación para {kind.lower()}: {selected}.\n{reason}\n\n"
-        f"• {direct}. Ventaja: rápida con costos identificables. Límite: explica poco si varias actividades comparten recursos.\n"
-        f"• {activities}. Ventaja: muestra dónde se consumen los recursos. Límite: exige medir inductores por actividad.\n"
-        f"• {centers}. Ventaja: rastrea costos compartidos entre áreas. Límite: requiere bases adicionales y más mantenimiento.\n\n"
-        "Elija una ruta en Modelo de costeo. Revisaré sus elementos y mostraré el diagrama para su confirmación."
+        f"Recomendación: {selected}.\n{reason}\n\n"
+        f"1. {direct}. Ventaja: rápida con costos identificables. Límite: explica poco si varias actividades comparten recursos.\n"
+        f"2. {activities}. Ventaja: muestra dónde se consumen los recursos. Límite: exige medir inductores por actividad.\n"
+        f"3. {centers}. Ventaja: rastrea costos compartidos entre áreas. Límite: requiere bases adicionales y más mantenimiento.\n\n"
+        + (f'Sistema de referencia: {profile["sistema_actual"]}. Objetos identificados: {len(profile["objetos"])}.\n\n'
+           if profile.get('sistema_actual') and profile.get('objetos') else '')
+        +
+        f"Modelo recomendado: opción {tuple(ROUTES).index(selected) + 1}.\n\n"
+        "Responda con el número o nombre de la ruta. Revisaré sus elementos y mostraré el diagrama para que lo confirme."
     )
 
 
@@ -163,20 +181,23 @@ def model_from_profile(profile, route):
     return model
 
 
-def audit_template(path, account, project, version):
+def audit_template(path, account, project, version, *, book=None, check=lambda: None):
     """Identify fields before calculation. Estimates only use the workbook as evidence."""
-    book = openpyxl.load_workbook(path, read_only=True)
+    own_book = book is None
+    if own_book:
+        book = openpyxl.load_workbook(path, read_only=True)
     try:
         for sheet in ("Identidad", "Modelo", "Periodo", "Recursos", "Inductores", "Objetos", "Gastos"):
             if sheet not in book:
                 raise ValueError(f"Falta la hoja {sheet}. Use la plantilla final del proyecto.")
-        identity = tuple(book["Identidad"].cell(2, col).value for col in range(1, 4))
+        identity = next(book["Identidad"].iter_rows(min_row=2,max_row=2,max_col=3,values_only=True), ())
         if identity != (account["id"], project, version):
             raise ValueError("La plantilla pertenece a otra empresa, proyecto o versión.")
         missing, optional, completed, estimates = [], [], [], []
         groups = defaultdict(list)
 
         def record(sheet, cell, label, value, required=True):
+            check()
             if value is None or value == "":
                 (missing if required else optional).append((sheet, cell, label))
             elif isinstance(value, str) and value.startswith("="):
@@ -236,7 +257,8 @@ def audit_template(path, account, project, version):
                 record("Gastos", f"B{row}", str(name), value, False)
         return completed, missing, optional, estimates
     finally:
-        book.close()
+        if own_book:
+            book.close()
 
 
 def apply_estimates(source, destination, estimates):

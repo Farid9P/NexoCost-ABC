@@ -12,8 +12,8 @@ aleatoria; la aplicacion no puede recuperarlas como texto.
 Los chats muestran el nombre registrado en lugar de Usuario, tambien al recuperar
 conversaciones anteriores. NexoBot recibe ese nombre para dirigirse a la persona.
 
-**Configuracion IA** contiene solo el presupuesto mensual editable y el consumo
-estimado de la instalacion. USD 5 es la referencia inicial: avisa desde USD 4 (80 %),
+**Configuración IA** permite editar el modelo de OpenAI, sus tarifas de referencia
+y el presupuesto mensual. USD 5 es la referencia inicial: avisa desde USD 4 (80 %),
 pero permite seguir consultando incluso despues de superar USD 5. No cambia el
 modelo ni sus capacidades en funcion del gasto; tampoco modifica limites de OpenAI.
 
@@ -30,24 +30,40 @@ esta instalacion. Las claves guardadas anteriormente siguen funcionando.
 
 ## Preparacion y confirmaciones
 
-1. Adjunte o arrastre fuentes `.xlsx`. Se conservan copias por huella SHA-256.
-   Un archivo corregido con el mismo nombre reemplaza la fuente activa anterior.
-2. NexoBot analiza los resumenes locales y presenta un perfil propuesto con fuentes,
-   periodos, objetos, moneda, sistema actual y pendientes. Revise y confirme.
-3. Elija Modelo 1 o describa el modelo por chat; puede adjuntar PNG, JPEG o WebP.
-   Las conexiones y nombres se muestran en un diagrama desplazable.
-4. Confirme el modelo. Al guardar la plantilla se guarda tambien su diagrama PNG.
-   Si NexoBot propone vinculos con celdas, la aplicacion lee sus valores del archivo
-   local y muestra su procedencia para una confirmacion adicional. No utiliza cifras
-   generadas por el modelo. La hoja Procedencia conserva archivo, hoja, celda y huella.
-   Los vinculos ambiguos, duplicados o que apuntan a texto/formulas se rechazan.
-5. Complete las celdas amarillas con datos reales. Pulse Continuar e importe la
-   plantilla para validarla y ejecutar el calculo local.
+Después de iniciar sesión se abre la pantalla clásica. **Preparar costeo con Nexi**
+abre la guía en una ventana que puede cerrar y volver a abrir. **Detener análisis**
+descarta los fragmentos y resultados pendientes. **Nuevo costeo** reinicia la
+conversación y conserva los proyectos guardados.
 
-Los borradores se conservan. Un inicio de sesion vuelve a preparacion hasta guardar
-la plantilla; despues abre la pantalla de trabajo. Cambiar fuentes o modelo de un
-proyecto listo crea una nueva version. No cambie manualmente la identidad ni la hoja
-oculta Modelo del Excel.
+1. Adjunte o arrastre un `.xlsx`. El último Excel reemplaza el contexto de análisis
+   anterior. Se conservan copias por huella SHA-256 y las ejecuciones guardadas.
+2. Nexi lee automáticamente las hojas pertinentes y muestra el perfil, las
+   evidencias y cualquier diferencia con la cuenta. **Corregir perfil** permite
+   resolver discrepancias. **Interpretar Excel** solicita a OpenAI una
+   interpretación adicional de la fuente activa.
+3. Confirme los datos y elija el modelo por su número o nombre. El diagrama
+   permite alternar entre resumen y detalle, ampliar y seleccionar un nodo
+   para consultar sus relaciones. Las dos vistas conservan el mismo modelo.
+4. Confirme el modelo. Nexi reutiliza las entradas respaldadas por el Excel y
+   calcula las bases documentadas. Puede revisar, editar y aprobar en conjunto
+   las estimaciones. Elija la entrada manual si prefiere dejar esos campos pendientes.
+5. Guarde la plantilla `Plantilla_Final_EMPRESA_PERIODO.xlsx` y su diagrama PNG.
+   Blanco indica datos originales, verde indica cálculos, amarillo identifica
+   estimaciones aprobadas, gris corresponde a campos opcionales o alternativos
+   y rojo indica datos indispensables pendientes. **Procedencia** y
+   **Supuestos ABC** conservan las referencias y los criterios de los valores usados.
+
+Los borradores se conservan. Cambiar fuentes o modelo de un proyecto listo prepara
+una nueva versión. Mantenga la identidad y la hoja oculta Modelo del Excel generado.
+
+La app resuelve las elecciones, verificaciones básicas y cálculos localmente.
+Las consultas remotas usan OpenAI Responses con transmisión progresiva. Mientras
+una solicitud cancelada espera datos de red, puede iniciar otra y el resultado
+anterior se descarta. `%LOCALAPPDATA%/SistemaABC/rendimiento_nexobot.jsonl`
+registra duraciones, tamaño de solicitud y conteos de tokens cuando están disponibles.
+El registro rota y guarda métricas numéricas sin texto de documentos ni credenciales.
+Si OpenAI interrumpe la respuesta, Nexi conserva el modelo y el Excel. Escriba
+**reintentar** para repetir exclusivamente la consulta fallida.
 
 ## Calculos y simulaciones
 

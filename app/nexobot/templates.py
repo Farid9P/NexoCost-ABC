@@ -6,18 +6,35 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from .model import validate_model, calculate, number
 
 
-def generate(path, account, project, version, model, profile=None, mappings=()):
+def generate(path, account, project, version, model, profile=None, mappings=(), *, estimates=()):
+    from .template_plan import COLORS, entry_report, split_alternatives, validate_distributions
     validate_model(model)
+    if any(row.get('estado')!='confirmada' or row.get('tipo')!='estimado' for row in estimates):
+        raise ValueError('Apruebe las estimaciones antes de incorporarlas a la plantilla.')
+    validate_distributions(model,(*mappings,*estimates))
+    report=entry_report(model,profile,mappings,estimates)
     wb=openpyxl.Workbook();wb.remove(wb.active)
+    company=(profile or {}).get('empresa') or account['empresa']
     sheets={
-        'Identidad':[['empresa_id','proyecto_id','version','empresa'],[account['id'],project,version,account['empresa']]],
-        'Instrucciones':[['Tema','Indicacion'],['Pendientes','Complete las celdas amarillas con datos reales. No suponga ceros.'],['Porcentajes','Introduzca 0.25 para 25 %. Las participaciones por origen deben sumar 1.'],['Periodos','Use una misma cobertura para costos, cantidades y ventas. No mezcle años y meses.'],['Resultados','La aplicación realiza todos los cálculos.'],['Recursos','Use importe reportado o cantidad y costo unitario; si informa ambas bases deben conciliar.'],['Inventarios y ventas','Para calcular costo de ventas por promedio complete cantidad vendida y los dos saldos iniciales (cero explícito cuando no hay inventario). Alternativamente informe el costo contable de ventas.'],['Estado de resultados','Costo de ventas y gastos son datos contables adicionales; si faltan se mostrará incompleto.']],
+        'Identidad':[['empresa_id','proyecto_id','version','empresa'],[account['id'],project,version,company]],
+        'Instrucciones':[['Tema','Indicacion'],['Blanco','Dato original reutilizado.'],['Verde claro','Dato calculado o derivado de fuentes verificadas.'],['Amarillo','Estimación aprobada. Consulte Supuestos ABC.'],['Gris claro','Campo opcional, alternativo o no aplicable.'],['Rojo claro','Dato indispensable pendiente. No lo sustituya por cero.'],['Porcentajes','Introduzca 0.25 para 25 %. Las participaciones por origen deben sumar 1.'],['Periodos','Use una misma cobertura para costos, cantidades y ventas. No mezcle años y meses.'],['Resultados','La aplicación realiza los cálculos del modelo.'],['Recursos','Use importe reportado o cantidad y costo unitario; si informa ambas bases deben conciliar.'],['Inventarios y ventas','Para calcular costo de ventas por promedio complete cantidad vendida y los dos saldos iniciales (cero explícito cuando no hay inventario). Alternativamente informe el costo contable de ventas.'],['Estado de resultados','Costo de ventas y gastos son datos contables adicionales; si faltan se mostrará incompleto.']],
         'Modelo':[['definicion_json'],*[[json.dumps(model,ensure_ascii=False)[i:i+30000]] for i in range(0,len(json.dumps(model,ensure_ascii=False)),30000)]],
         'Periodo':[['periodo','moneda'],[None,None]],
         'Recursos':[['id','nombre','importe_reportado','cantidad','costo_unitario'],*[[n['id'],n['name'],None,None,None] for n in model['nodes'] if n['type']=='EC']],
         'Inductores':[['origen','destino','metodo','unidad','valor'],*[[e['source'],e['target'],e['method'],e.get('unit',''),1 if e['method']=='direct' else None] for e in model['edges']]],
         'Objetos':[['id','nombre','cantidad','ventas_netas','costo_ventas_reportado','cantidad_vendida','inventario_inicial_cantidad','inventario_inicial_valor'],*[[n['id'],n['name'],None,None,None,None,None,None] for n in model['nodes'] if n['type']=='OC']],
         'Gastos':[['concepto','importe'],['Administrativos',None],['Comerciales',None],['Financieros',None]]}
+    for kind,name in (('CA','Centros'),('AC','Actividades')):
+        elements=[[n['id'],n['name']] for n in model['nodes'] if n['type']==kind]
+        if elements:
+            sheets[name]=[['id','nombre'],*elements]
+    sheets['Supuestos ABC']=[['Grupo','Dato faltante','Valor aprobado','Criterio','Justificación','Archivo',
+                             'Fuente o base de referencia','Incertidumbre','Tabla','Elemento','Campo']]
+    sheets['Supuestos ABC'].extend([
+        [row.get('grupo',''),row.get('dato',''),float(number(row['valor'],'Estimación aprobada')),
+         row['criterio'],row['justificacion'],row.get('archivo',''),row['origen'],row['incertidumbre'],
+         row['tabla'],row['elemento'],row['campo']] for row in estimates
+    ])
     if profile:
         sheets['Perfil_confirmado']=[['Campo','Dato confirmado'],['Empresa',profile.get('empresa','')],['Sistema actual',profile.get('sistema_actual','')],['Periodos',', '.join(profile.get('periodos',[]))],['Pendientes','; '.join(profile.get('pendientes',[]))],['Evidencias','; '.join(profile.get('evidencias',[]))]]
         if len(profile.get('periodos',[]))==1:sheets['Periodo'][1][0]=profile['periodos'][0]
@@ -31,11 +48,28 @@ def generate(path, account, project, version, model, profile=None, mappings=()):
             for c in row:
                 if c.data_type=='f':c.data_type='s'
                 c.alignment=Alignment(wrap_text=True,vertical='center')
-                if c.row>1 and c.value is None:c.fill=PatternFill('solid',fgColor='FEF3C7')
         for col in ws.columns:ws.column_dimensions[col[0].column_letter].width=30 if name!='Instrucciones' else 65
         ws.row_dimensions[1].height=34
     from .mappings import apply
-    apply(wb,mappings)
+    effective,references=split_alternatives((*mappings,*estimates))
+    apply(wb,effective,references=references)
+    fills={name:PatternFill('solid',fgColor=color) for name,color in COLORS.items()}
+    for col,state in enumerate(COLORS,2):
+        wb['Instrucciones'].cell(col,1).fill=fills[state]
+    for sheet in ('Periodo','Recursos','Inductores','Objetos','Gastos'):
+        ws=wb[sheet]
+        for r in range(2,ws.max_row+1):
+            ident=('Periodo' if sheet=='Periodo' else f'{ws.cell(r,1).value} → {ws.cell(r,2).value}'
+                   if sheet=='Inductores' else ws.cell(r,1).value)
+            for c in range(1,ws.max_column+1):
+                field=ws.cell(1,c).value
+                status=report['status'].get((sheet,ident,field))
+                if status:
+                    ws.cell(r,c).fill=fills[status]
+                if sheet=='Inductores' and field=='valor' and ws.cell(r,3).value=='percentage':
+                    ws.cell(r,c).number_format='0.00%'
+    for col in ('D','E','G'):
+        wb['Supuestos ABC'].column_dimensions[col].width=53
     wb['Modelo'].sheet_state='hidden'
     wb.save(path);wb.close()
     return Path(path)
