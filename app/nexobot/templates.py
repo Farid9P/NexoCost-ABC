@@ -2,15 +2,20 @@
 import json
 from pathlib import Path
 import openpyxl
+from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill, Alignment
+from .aggregate import GLOBAL_EXPLANATION, GLOBAL_UNIT, approved_global_units
 from .model import validate_model, calculate, number
+from .source_profile import period_identifier, selected_periods
 
 
 def generate(path, account, project, version, model, profile=None, mappings=(), *, estimates=()):
-    from .template_plan import COLORS, entry_report, split_alternatives, validate_distributions
+    from .template_plan import (COLORS, distribution_ratios, entry_report, split_alternatives, supporting_data,
+                                validate_distributions, validate_estimates)
     validate_model(model)
     if any(row.get('estado')!='confirmada' or row.get('tipo')!='estimado' for row in estimates):
         raise ValueError('Apruebe las estimaciones antes de incorporarlas a la plantilla.')
+    validate_estimates(estimates)
     validate_distributions(model,(*mappings,*estimates))
     report=entry_report(model,profile,mappings,estimates)
     wb=openpyxl.Workbook();wb.remove(wb.active)
@@ -36,9 +41,27 @@ def generate(path, account, project, version, model, profile=None, mappings=(), 
          row['tabla'],row['elemento'],row['campo']] for row in estimates
     ])
     if profile:
-        sheets['Perfil_confirmado']=[['Campo','Dato confirmado'],['Empresa',profile.get('empresa','')],['Sistema actual',profile.get('sistema_actual','')],['Periodos',', '.join(profile.get('periodos',[]))],['Pendientes','; '.join(profile.get('pendientes',[]))],['Evidencias','; '.join(profile.get('evidencias',[]))]]
-        if len(profile.get('periodos',[]))==1:sheets['Periodo'][1][0]=profile['periodos'][0]
+        sheets['Perfil_confirmado']=[['Campo','Dato confirmado'],['Empresa',profile.get('empresa','')],['Sistema actual',profile.get('sistema_actual','')],['Periodos',', '.join(selected_periods(profile))],['Pendientes','; '.join(profile.get('pendientes',[]))],['Evidencias','; '.join(profile.get('evidencias',[]))]]
+        sheets['Periodo'][1][0]=period_identifier(profile) or None
+        if references:=supporting_data(profile):
+            sheets['Datos fuente ABC']=[['Referencia','Concepto','Valor registrado','Evidencia'],
+                                        *[[label,item,float(value),trace] for label,item,value,trace in references]]
+
         if profile.get('moneda') and profile['moneda'].casefold()!='desconocido':sheets['Periodo'][1][1]=profile['moneda']
+    evidence=[edge for edge in model['edges'] if edge.get('estado')]
+    if evidence:
+        states={'documentada':'Documentada en la fuente','deducida':'Deducida de los datos',
+                'propuesta':'Estimación aprobada','manual':'Indicada por el usuario'}
+        sheets['Relaciones ABC']=[['Origen','Destino','Estado','Evidencia o justificación']]
+        sheets['Relaciones ABC'].extend([edge['source'],edge['target'],states.get(edge['estado'],edge['estado']),
+                                        edge.get('evidencia','')] for edge in evidence)
+    if profile and profile.get('notas_fuente'):
+        sheets['Observaciones fuente']=[['Tema','Texto de la fuente','Referencia']]
+        sheets['Observaciones fuente'].extend([item['encabezado'],item['valor'],f'{item["hoja"]}!{item["celda"]}']
+                                              for item in profile['notas_fuente'])
+    ratios=list(distribution_ratios(model,(*mappings,*estimates)))
+    if ratios:
+        sheets['Proporciones ABC']=[['Origen','Destino','Unidad','Base','Participación'],*ratios]
     for name,rows in sheets.items():
         ws=wb.create_sheet(name)
         for row in rows:ws.append(row)
@@ -50,6 +73,11 @@ def generate(path, account, project, version, model, profile=None, mappings=(), 
                 c.alignment=Alignment(wrap_text=True,vertical='center')
         for col in ws.columns:ws.column_dimensions[col[0].column_letter].width=30 if name!='Instrucciones' else 65
         ws.row_dimensions[1].height=34
+        if name=='Proporciones ABC':
+            for cell in ws['E'][1:]:
+                cell.number_format='0.00%'
+        if name in ('Relaciones ABC','Observaciones fuente'):
+            ws.column_dimensions['D' if name=='Relaciones ABC' else 'B'].width=78
     from .mappings import apply
     effective,references=split_alternatives((*mappings,*estimates))
     apply(wb,effective,references=references)
@@ -68,6 +96,12 @@ def generate(path, account, project, version, model, profile=None, mappings=(), 
                     ws.cell(r,c).fill=fills[status]
                 if sheet=='Inductores' and field=='valor' and ws.cell(r,3).value=='percentage':
                     ws.cell(r,c).number_format='0.00%'
+    aggregate={row['elemento'] for row in estimates if row['criterio']==GLOBAL_UNIT}
+    if aggregate:
+        wb['Instrucciones'].append([GLOBAL_UNIT,GLOBAL_EXPLANATION])
+        for row in wb['Objetos'].iter_rows(min_row=2):
+            if row[0].value in aggregate:
+                row[2].comment=Comment(GLOBAL_EXPLANATION,'NEXO-COST')
     for col in ('D','E','G'):
         wb['Supuestos ABC'].column_dimensions[col].width=53
     wb['Modelo'].sheet_state='hidden'
@@ -135,7 +169,13 @@ def load_and_calculate(path, account, project, version, model):
         names={n['id']:n['name'] for n in model['nodes']}
         for row in resources+objects:
             if row[1]!=names.get(row[0]):raise ValueError(f'{row[0]}: el nombre no coincide con el modelo confirmado. Cree una nueva versión para cambiar los elementos.')
+        aggregate=approved_global_units(wb)
+        for row in objects:
+            if row[0] in aggregate and number(row[2],'Unidad de análisis global')!=1:
+                raise ValueError(f'{row[1]}: la unidad de análisis global aprobada debe ser 1.')
         result=calculate(model,costs,drivers,{r[0]:r[2] for r in objects})
+        if aggregate:
+            result['unidades_analisis_global']=[row[0] for row in objects if row[0] in aggregate]
         if not wb['Periodo']['B2'].value:raise ValueError('Periodo!B2: indique la moneda de todos los importes.')
         result['periodo']=str(period);result['moneda']=str(wb['Periodo']['B2'].value)
         result['estado_resultados']=[]

@@ -50,6 +50,8 @@ def general_sector(value):
             return category
     if any(token in text for token in ('manufactur','industrial','industria','fabric')):
         return 'Manufactura'
+    if any(term in text.split() for term in ('transporte','transportes','logistica','flete','fletes')):
+        return 'Servicios'
     if any(token in text for token in ('comerc','distribuc','venta')):
         return 'Comercio'
     if 'servicio' in text:

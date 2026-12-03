@@ -66,7 +66,9 @@ def compact_context(account, state, purpose, question=''):
     if purpose == 'web':
         return context
     if purpose=='perfil' and state.get('perfil_propuesto'):
+        from .source_profile import BRANCHES
         profile=state['perfil_propuesto']
+        context['catalogo_tablas']={kind:list(fields) for kind,fields in BRANCHES.items()}
         context['hechos_excel']={key:profile[key] for key in
             ('empresa','rubro','sistema_actual','moneda','periodos','objetos','pendientes','conflictos','evidencias') if key in profile}
     for key in ('perfil_confirmado', 'modelo', 'error_validacion'):
@@ -74,14 +76,25 @@ def compact_context(account, state, purpose, question=''):
         if state.get(source):
             context[key] = ({k:v for k,v in state[source].items() if k not in ('datos_fuente','sugerencias_ia')}
                             if key=='perfil_confirmado' else state[source])
+    if state.get('model') and state['fase'] in ('plantilla_preparando','plantilla_revision','plantilla','listo'):
+        context['modelo_confirmado']=True
     if state.get('ruta_seleccionada'):
         context['ruta_seleccionada']=state['ruta_seleccionada']
+    if state.get('periodos_seleccionados'):
+        context['periodos_seleccionados']=state['periodos_seleccionados']
+    if state.get('plantilla_editada'):
+        context['plantilla_editada']=state['plantilla_editada']['archivo']
+    if state['fuentes']:
+        context['excel_fuente']=state['fuentes'][-1]['archivo']
     if purpose in ('perfil', 'modelo') or not state.get('perfil_confirmado'):
         context['fuentes'] = [compact_source(source,question) for source in state['fuentes'][-1:]]
     if purpose == 'consulta':
         result = state.get('resultado')
         if result:
             context['resultado'] = {k: result[k] for k in ('periodo', 'moneda', 'objetos', 'estado_resultados', 'resumen', 'gastos') if k in result}
+            if result.get('unidades_analisis_global'):
+                from .aggregate import present_objects
+                context['resultado']['objetos']=present_objects(result)
             if 'asignaciones' in result:
                 context['resultado']['asignaciones'] = result['asignaciones'][:80]
                 context['resultado']['cantidad_asignaciones'] = len(result['asignaciones'])
@@ -110,7 +123,7 @@ def compact_source(source,question=''):
     for sheet in sheets[:35]:
         sample=sheet['muestra'][:rows_per_sheet]
         summary.append({
-            'hoja':sheet['hoja'],'filas':sheet['filas'],
+            'hoja':sheet['hoja'],'filas':sheet['filas'],'tipo_lectura':sheet.get('tipo_lectura',''),
             'encabezados':[h[:72] for h in sheet.get('encabezados',[])[:24]],
             'muestra':[[{'celda':cell['celda'],'valor':cell['valor'][:110]} for cell in row[:12]] for row in sample],
             'perfil_columnas':[

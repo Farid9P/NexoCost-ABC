@@ -19,9 +19,9 @@ def inspect_excel(path):
     finally:wb.close()
 
 
-def inspect_workbook(book, name, digest, check=lambda: None):
+def inspect_workbook(book, name, digest, check=lambda: None, *, suggestions=None):
     result={'archivo':name,'sha256':digest,'hojas':[]}
-    reader=ProfileReader(name)
+    reader=ProfileReader(name,suggestions)
     relevant=('period','objeto','actividad','recurso','moneda','sistema','unidad','uso','observ','concepto','rubro')
     for sheet in book:
         check()
@@ -62,8 +62,9 @@ def inspect_workbook(book, name, digest, check=lambda: None):
         columns=[{'columna':headers[i],'valores_distintos':list(p),'limite_valores':100} for i,p in profiles.items()]
         result['hojas'].append({'hoja':sheet.title,'filas':count,'muestra':rows,
             'muestra_parcial':count>12,'perfil_columnas':columns,'notas_pendientes':notes,
+            'tipo_lectura':reader.current if reader.columns else '',
             'encabezados':[header for header in headers if header],
             'campos_sin_valor':[h for i,h in enumerate(headers) if h and count>1 and not filled[i]]})
     result['perfil_local']=reader.profile()
-    return result
+    result['perfil_local']['sha256_fuente']=digest
     return result

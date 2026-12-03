@@ -6,8 +6,9 @@ from statistics import median
 
 from .conversation import normalized
 from .model import number
-from .source_model import base_field, evidence_text, scope, unique
-from .source_profile import get, numeric, period_label
+from .source_model import (asset_depreciation, base_field, eligible_rows, evidence_text, grouped,
+                           personnel_costs, scope, sum_field, unique)
+from .source_profile import get, numeric, period_identifier, period_key, period_label, selected_periods
 
 
 ONE=Decimal(1)
@@ -74,23 +75,35 @@ def read_weights(rows,names,field):
 class AllocationEvidence:
     def __init__(self,profile,model):
         self.profile=profile
+        self.model=model
         self.nodes={node['id']:node for node in model['nodes']}
         self.centers=unique(scope(profile,'centros'),'centro')
-        self.resources=unique(scope(profile,'recursos'),'recurso')
+        self.resources={name:rows[0] for name,rows in grouped(scope(profile,'recursos'),'recurso').items()
+                        if len({get(row,'base') for row in rows})==1}
         by_name=defaultdict(list)
         for record in self.resources.values():
             by_name[normalized(get(record,'nombre') or get(record,'recurso'))].append(record)
         self.resources_by_name={name:entries[0] for name,entries in by_name.items() if len(entries)==1}
         self.rules=scope(profile,'bases')
         self.hours=defaultdict(lambda:defaultdict(list))
-        activity_names={str(get(row,'actividad')):str(get(row,'nombre') or get(row,'actividad'))
-                        for row in scope(profile,'actividades')}
-        for row in scope(profile,'horas_oc'):
-            activity=get(row,'actividad') or get(row,'centro')
-            obj=get(row,'objeto')
-            if activity and obj and 'horas' in row:
-                name=activity_names.get(str(activity),str(activity))
-                self.hours[name][str(obj)].append(row['horas'])
+        self.reference_hours=defaultdict(lambda:defaultdict(list))
+        from .source_metrics import transport_metrics
+        self.sales=grouped(scope(profile,'ventas'),'objeto')
+        self.transport=transport_metrics(profile)
+        activities=unique(scope(profile,'actividades'),'actividad')
+        self.activity_rows={str(get(row,'nombre') or key):row for key,row in activities.items()}
+        activity_names={key:str(get(row,'nombre') or key) for key,row in activities.items()}
+        dated=scope(profile,'horas_oc')
+        reference=[row for row in eligible_rows(profile,'horas_oc') if
+                   len(year:=period_key(get(row,'periodo')))==4 and
+                   any(period.startswith(year) for period in selected_periods(profile))]
+        for target,rows in ((self.hours,dated),(self.reference_hours,reference)):
+            for row in rows:
+                activity=get(row,'actividad') or get(row,'centro')
+                obj=get(row,'objeto')
+                if activity and obj and 'horas' in row:
+                    name=activity_names.get(str(activity),str(activity))
+                    target[name][str(obj)].append(row['horas'])
         self.support=[name for name,row in self.centers.items()
                       if normalized(get(row,'tipo_centro')) in ('servicio','apoyo','soporte','auxiliar')]
         self.production=[name for name,row in self.centers.items()
@@ -244,6 +257,51 @@ class AllocationEvidence:
                     yield (weights[0],refs,f'Reparto estimado por {BASE_LABEL[field]}',
                            'La base se conoce para los destinos. El Excel no confirma este reparto para el origen seleccionado.',
                            'Media' if field==declared else 'Alta')
+        elif kind=='AC' and node['type']=='EC':
+            declared=base_field(get(resource,'base'))
+            recorded=[self.hours[name] or self.reference_hours[name] for name in names]
+            counts=[sum(numeric(ref['valor']) or 0 for refs in records.values() for ref in refs)
+                    for records in recorded]
+            if all(counts) and declared in (None,'horas'):
+                refs=[ref for records in recorded for values in records.values() for ref in values]
+                yield (counts,refs,'Reparto por horas observadas de las actividades',
+                       'Las horas miden intensidad de trabajo. El consumo del recurso por actividad no está medido.',
+                       'Alta')
+            if self.transport and all('viajes' in units for units in self.transport.values()):
+                activity_metrics=[(edge['target'],edge.get('unit')) for edge in self.model['edges']
+                                  if edge['source'] in targets]
+                if activity_metrics and {unit for _,unit in activity_metrics}=={'viajes'}:
+                    observations=[data['viajes'] for data in self.transport.values()]
+                    trip_count=sum(value for value,_,_ in observations)
+                    references=[ref for _,refs,_ in observations for ref in refs]
+                    if trip_count:
+                        yield ([trip_count]*len(names),references,'Participación según viajes de las actividades seleccionadas',
+                               'Las actividades se miden por el mismo conjunto de viajes. La fuente no separa el esfuerzo ni el importe de cada etapa.',
+                               'Alta')
+            shared_site=words(node['name']) & {'alquiler','local','instalaciones','utiles','suministros','consumibles'}
+            if shared_site and not declared and all(name in self.activity_rows for name in names):
+                refs=[self.activity_rows[name]['actividad'] for name in names]
+                if resource.get('recurso'):
+                    refs.append(resource['recurso'])
+                yield ([Decimal(1)]*len(names),refs,'Cuota uniforme entre actividades seleccionadas',
+                       'El Excel identifica el recurso común y las actividades seleccionadas. Apruebe solo si considera comparable su uso o ajuste las participaciones.',
+                       'Alta')
+        elif kind=='OC' and node['type']=='AC':
+            annual=self.reference_hours[node['name']]
+            if all(annual[name] for name in names):
+                records=[annual[name] for name in names]
+                if all(numeric(ref['valor']) is not None for refs in records for ref in refs):
+                    yield ([sum(numeric(ref['valor']) for ref in refs) for refs in records],
+                           [ref for refs in records for ref in refs],'Participaciones de horas del periodo anual',
+                           'Se usa el reparto observado como referencia, sin trasladar las horas anuales al intervalo elegido.',
+                           'Alta')
+            if not any(annual.values()) and not self.hours[node['name']]:
+                values=[sum_field(self.sales.get(name,[]),'unidades_vendidas') for name in names]
+                if all(value is not None for value,_ in values):
+                    yield ([value for value,_ in values], [ref for _,refs in values for ref in refs],
+                           'Reparto por unidades vendidas del periodo',
+                           'El volumen comercial aproxima la demanda de una actividad compartida. No mide su tiempo real.',
+                           'Alta')
         elif kind=='OC' and node['type']=='EC':
             # En ausencia de un inductor directo, las horas de cada objeto son una aproximación observable.
             refs_by_object=defaultdict(list)
@@ -264,7 +322,7 @@ def propose(profile,model,mappings,report=lambda _stage:None):
     kept={key(row):dict(row) for row in mappings}
     groups=[]
     source=data.get('archivo_fuente','')
-    source_hash=next((r.get('sha256','') for r in mappings),'')
+    source_hash=next((r.get('sha256','') for r in mappings),data.get('sha256_fuente',''))
     nodes={node['id']:node for node in model['nodes']}
     report('Revisando información disponible')
     if data.get('datos_fuente'):
@@ -295,20 +353,6 @@ def propose(profile,model,mappings,report=lambda _stage:None):
                 for field,target in (('cantidad','cantidad'),('precio','costo_unitario')):
                     value=make_row('Recursos',ident,target,amount(row,field),[row[field]],source,source_hash,'Valor fuente')
                     kept.setdefault(key(value),value)
-        costs=defaultdict(list)
-        for row in scope(data,'gastos'):
-            label=normalized(get(row,'gasto'))
-            if label in ('administrativos','gastos administrativos','gastos de administracion'):
-                costs['Administrativos'].append(row)
-            elif label in ('comerciales','gastos comerciales','gastos de ventas'):
-                costs['Comerciales'].append(row)
-            elif label in ('financieros','gastos financieros'):
-                costs['Financieros'].append(row)
-        for label,entries in costs.items():
-            if len(entries)==1 and amount(entries[0],'importe') is not None:
-                row=entries[0]
-                value=make_row('Gastos',label,'importe',amount(row,'importe'),[row['importe']],source,source_hash,'Valor fuente')
-                kept.setdefault(key(value),value)
     report('Calculando bases de reparto')
     evidence=AllocationEvidence(data,model) if data.get('datos_fuente') else None
     outgoing=defaultdict(list)
@@ -390,7 +434,37 @@ def propose(profile,model,mappings,report=lambda _stage:None):
             alternatives.append({'criterio':rule,'rows':estimates})
         if alternatives:
             groups.append({'id':origin,'label':nodes[origin]['name'],'options':alternatives,'selected':0})
+    from .aggregate import aggregate_estimates
+    global_units={row['elemento']:row for row in aggregate_estimates(data,model,kept.values())}
+    for node in model['nodes']:
+        ident,name=node['id'],node['name']
+        if ident in global_units:
+            add_quantity_group(groups,global_units[ident],ident,name)
+        elif node['type']=='OC' and ('Objetos',ident,'cantidad') not in kept:
+            reference=kept.get(('Objetos',ident,'cantidad_vendida'))
+            if reference and number(reference['valor'],'Unidades vendidas')>0:
+                row={**reference,'campo':'cantidad','criterio':'Producción estimada con unidades vendidas',
+                     'justificacion':'Aplique este valor solo si confirma que las ventas del periodo se produjeron en el mismo intervalo y no hubo merma, inventario ni otras salidas que alteren la cantidad.',
+                     'incertidumbre':'Alta'}
+                add_quantity_group(groups,row,ident,name)
+        elif node['type']=='EC' and name.startswith('Depreciación · ') and ('Recursos',ident,'importe_reportado') not in kept:
+            assets=unique(scope(data,'activos'),'activo')
+            asset=assets.get(name.removeprefix('Depreciación · '))
+            if asset and (derived:=asset_depreciation(data,asset)):
+                value,refs=derived
+                row=make_row('Recursos',ident,'importe_reportado',value,refs,source,source_hash,
+                             'Depreciación lineal por los meses seleccionados')
+                row.update(justificacion='Se presume que el activo estuvo en servicio durante todo el periodo seleccionado y que no hay valor residual.',
+                           incertidumbre='Alta')
+                add_quantity_group(groups,row,ident,name)
     return {'mappings':list(kept.values()),'groups':groups}
+
+
+def add_quantity_group(groups,row,ident,name):
+    group=f'{ident}:{row["campo"]}'
+    row.update(tipo='estimado',grupo=group,dato=name,estado='propuesta',metodo='quantity')
+    groups.append({'id':group,'label':name,'options':[{'criterio':row['criterio'],'rows':[row]}],'selected':0})
+
 
 
 def make_row(table,ident,field,value,refs,filename_,digest,rule):
@@ -399,6 +473,17 @@ def make_row(table,ident,field,value,refs,filename_,digest,rule):
             'hoja':first.get('hoja',''),'celda':first.get('celda',''),'sha256':digest,
             'estado':'confirmada','origen':evidence_text(refs),'criterio':rule,
             'tipo':'original' if rule=='Valor fuente' else 'calculado'}
+
+
+def validate_estimates(rows):
+    from .aggregate import GLOBAL_UNIT
+    for row in rows:
+        if any(not isinstance(row.get(field),str) or not row[field].strip()
+               for field in ('criterio','justificacion','origen','incertidumbre')):
+            raise ValueError('Cada estimación necesita un criterio, justificación, evidencia e incertidumbre.')
+        value=number(row.get('valor'), 'Estimación', allow_zero=row['campo']!='cantidad')
+        if row['criterio']==GLOBAL_UNIT and value!=1:
+            raise ValueError('La unidad de análisis global aprobada debe ser 1.')
 
 
 def selected_estimates(plan):
@@ -448,6 +533,74 @@ def split_alternatives(rows):
     return kept,references
 
 
+def supporting_data(profile):
+    rows=[]
+    for kind,field,label in (
+        ('compras','compra','Adquisiciones de materiales'),
+        ('cargas','importe','Aportes y provisiones laborales'),
+        ('activos','valor_activo','Costo unitario de adquisición de activos'),
+    ):
+        name={'compras':'recurso','cargas':'cargo','activos':'activo'}[kind]
+        for item,records in grouped(scope(profile,kind),name).items():
+            if kind=='cargas':
+                for concept,entries in grouped(records,'concepto').items():
+                    value,refs=sum_field(entries,field)
+                    if value is not None:
+                        rows.append((label,f'{item} · {concept}',value,evidence_text(refs)))
+                continue
+            if kind=='activos' and len(records)!=1:
+                continue
+            value,refs=sum_field(records,field)
+            if value is not None:
+                rows.append((label,item,value,evidence_text(refs)))
+    activities=unique(scope(profile,'actividades'),'actividad')
+    for role,record,_,value,refs in personnel_costs(profile,activities):
+        name=get(record,'cargo')
+        if classification:=get(record,'destino') or role:
+            name=f'{name} · {classification}'
+        rows.append(('Remuneración del periodo',name,value,evidence_text(refs)))
+    for item,records in grouped(scope(profile,'ventas'),'objeto').items():
+        value,refs=sum_field(records,'unidades_vendidas')
+        if value is not None:
+            rows.append(('Unidades vendidas del periodo',item,value,evidence_text(refs)))
+    from .source_metrics import transport_metrics
+    for item,metrics in transport_metrics(profile).items():
+        for unit,(value,refs,_) in metrics.items():
+            rows.append((f'Operación del periodo · {unit}',item,value,evidence_text(refs)))
+    for kind,label,fields in (
+            ('compras_objeto','Compras de mercaderías',('importe',)),
+            ('costos_adquisicion','Costos de adquisición · base alternativa',('importe',)),
+            ('saldos_comerciales','Inventario contable mensual',('inicio','cierre')),
+            ('inventario_fisico','Inventario físico · referencia',('importe',)),
+            ('perdidas_referencia','Pérdidas · referencia por conciliar',('importe',)),
+            ('gastos_referencia','Estado de resultados · referencia por conciliar',('importe',)),
+            ('detalle_alternativo','Detalle alternativo · referencia por conciliar',('importe','proporcion'))):
+        for record in scope(profile,kind):
+            item=' · '.join(str(get(record,field)) for field in ('objeto','concepto','gasto','recurso','periodo')
+                            if get(record,field) is not None)
+            for field in fields:
+                value=amount(record,field)
+                if value is not None:
+                    entry=label if len(fields)==1 else f'{label} · {record[field]["encabezado"]}'
+                    refs=[record[field],*(record[key] for key in ('nota','base') if key in record)]
+                    rows.append((entry,item,value,evidence_text(refs)))
+    return rows
+
+
+def distribution_ratios(model, rows):
+    values={row['elemento']:number(row['valor'],'Inductor') for row in rows if row['tabla']=='Inductores'}
+    by_origin=defaultdict(list)
+    for edge in model['edges']:
+        origin,target=edge['source'],edge['target']
+        value=Decimal(1) if edge['method']=='direct' else values.get(f'{origin} → {target}')
+        by_origin[origin].append((target,edge.get('unit',''),value))
+    for origin,entries in by_origin.items():
+        weights=fraction([value for _,_,value in entries])
+        if weights is not None:
+            for (target,unit,value),share in zip(entries,weights):
+                yield (origin,target,unit,float(value),float(share))
+
+
 def entry_report(model,profile,mappings,estimates=()):
     """La clasificación refleja qué alternativas admite el motor en cada fila."""
     data=profile or {}
@@ -473,7 +626,7 @@ def entry_report(model,profile,mappings,estimates=()):
         elif state in counters:
             counters[state]+=1
 
-    mark('Periodo','Periodo','periodo',True, 'original' if len(data.get('periodos',[]))==1 else None)
+    mark('Periodo','Periodo','periodo',True, 'original' if period_identifier(data) else None)
     mark('Periodo','Periodo','moneda',True, 'original' if data.get('moneda') not in (None,'','desconocido') else None)
     for node in model['nodes']:
         ident=node['id']

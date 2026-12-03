@@ -17,23 +17,23 @@ ALIASES = {
     'periodo': 'periodo|periodo de costeo|periodo contable|mes de costeo',
     'anio': 'ano|anio|year',
     'mes': 'mes|month',
-    'objeto': 'objeto de costo|objeto costo|objeto|orden de servicio|numero de orden|orden de trabajo|os|sku',
+    'objeto': 'objeto de costo|objeto costo|objeto|orden de servicio|numero de orden|orden de trabajo|os|sku|codigo de producto|codigo producto|producto',
     'tipo_objeto': 'tipo de objeto',
-    'nombre': 'nombre|descripcion|concepto|producto terminado|titulo',
-    'actividad': 'actividad|actividad de costeo|id actividad|codigo actividad',
+    'nombre': 'nombre|descripcion|concepto|producto terminado|titulo|ruta',
+    'actividad': 'actividad|actividad de costeo|id actividad|codigo actividad|codigo ac|id ac|actividad destino',
     'centro': 'centro|centro de costo|centro de produccion|centro de costos|centro productivo',
     'tipo_centro': 'tipo|clasificacion|tipo de centro',
     'departamento': 'departamento|area departamental',
-    'recurso': 'recurso|elemento de costo|id recurso|codigo recurso',
-    'importe': 'importe reportado|importe|costo total|importe de costo|costo reportado|importe global reportado',
+    'recurso': 'recurso|elemento de costo|id recurso|codigo recurso|nombre recurso|insumo|elemento costo',
+    'importe': 'importe reportado|importe|costo total|importe de costo|costo reportado|importe global reportado|monto|monto reportado|total costo|importe total|importe empresa reportado',
     'base': 'base|base de reparto|inductor|inductor reportado|inductor ac oc|criterio de reparto',
-    'horas': 'horas|horas hombre|horas de trabajo|horas por orden|horas consumidas',
+    'horas': 'horas|horas hombre|horas de trabajo|horas por orden|horas consumidas|horas reportadas|horas observadas|tiempo consumido',
     'area': 'superficie m2|metros cuadrados|area m2',
     'trabajadores': 'trabajadores|trabajadores en planilla|numero de trabajadores',
     'produccion': 'produccion pen|produccion usd|produccion eur|importe produccion|costo de produccion asignado',
-    'cantidad': 'cantidad|unidades|cantidad producida|unidades producidas|cantidad de servicios',
+    'cantidad': 'cantidad|unidades|cantidad producida|unidades producidas|cantidad de servicios|volumen producido|unidades fabricadas',
     'precio': 'precio unitario reportado|costo unitario|costo unitario reportado|precio unitario|tarifa por hora reportada|tarifa por hora',
-    'ventas': 'ventas netas|ventas netas reportadas|venta neta reportada|total venta sin igv|importe de venta',
+    'ventas': 'ventas netas|ventas netas reportadas|venta neta reportada|total venta sin igv|importe de venta|venta reportada|ingresos netos|importe neto de ventas',
     'valor_venta': 'valor de venta sin igv',
     'registro': 'registro tarea|id movimiento|id registro|numero de linea',
     'material': 'material o servicio adquirido|material|insumo',
@@ -43,28 +43,71 @@ ALIASES = {
     'participantes': 'recursos o centros|recursos incluidos|elementos incluidos|centros incluidos',
     'hoja_base': 'hoja de valores|hoja de la base|fuente de la base',
     'costo_ventas': 'costo de ventas reportado|costo de ventas por objeto',
-    'unidades_vendidas': 'cantidad vendida|unidades vendidas',
+    'unidades_vendidas': 'cantidad vendida|unidades vendidas|unidades comercializadas|unidades facturadas|volumen de ventas',
     'stock_unidades': 'inventario inicial cantidad|unidades inventario inicial|cantidad inicial',
     'stock_valor': 'inventario inicial valor|valor inventario inicial',
+    'cobertura': 'cobertura|alcance del periodo',
+    'vigencia': 'vigencia|periodo de vigencia',
+    'tipo': 'tipo|clasificacion|clasificacion fuente|naturaleza|elemento',
+    'destino': 'destino|funcion|uso contable|destino del costo',
+    'concepto': 'concepto|partida',
+    'personas': 'cantidad personas|numero de personas|cantidad de trabajadores',
+    'sueldo': 'remuneracion mensual|sueldo mensual|salario mensual|sueldo basico por persona',
+    'sueldo_asignado': 'remuneracion mensual asignada en fuente|remuneracion mensual asignada|sueldo mensual asignado',
+    'compra': 'importe adquisicion reportado|importe de adquisicion|importe de compra|importe compra|total compras',
+    'cantidad_compra': 'cantidad reportada|cantidad comprada|cantidad adquirida',
+    'activo': 'activo|bien de uso|activo fijo',
+    'valor_activo': 'costo unitario adquisicion|valor unitario de adquisicion|costo unitario del activo|valor de adquisicion',
+    'vida': 'vida util anos|vida util en anos',
+    'tasa': 'tasa depreciacion reportada|tasa anual de depreciacion|tasa de depreciacion|tasa anual reportada',
+    'depreciacion': 'depreciacion del periodo|importe depreciacion|depreciacion reportada',
+    'fecha_alta': 'fecha de alta|fecha de puesta en servicio|inicio de uso',
+    'semana': 'semana|semana del registro',
+    'proporcion': 'porcentaje|proporcion|participacion|porcentaje de reparto|proporcion transporte reportada',
+    'viajes': 'cantidad de viajes|numero de viajes|viajes realizados|servicios de transporte',
+    'distancia': 'distancia km por viaje|distancia por viaje|kilometros por viaje|km por viaje',
+    'duracion': 'horas por viaje|duracion por viaje horas|duracion horas por viaje',
+    'inicio': 'saldo inicial reportado|saldo inicial valorizado|inventario inicial monetario',
+    'cierre': 'saldo final reportado|saldo final valorizado|inventario final monetario',
+    'nivel': 'nivel disponible|nivel de detalle|nivel de agregacion',
+    'nota': 'uso|tratamiento|observacion|observaciones',
+    'fecha': 'fecha|fecha de compra',
     'gasto': 'gasto|tipo de gasto|concepto|partida',
 }
 ALIASES = {key: set(text.split('|')) for key, text in ALIASES.items()}
-META = ('empresa','rubro','sistema_actual','moneda','periodo','anio','mes')
+META = ('empresa','rubro','sistema_actual','moneda','periodo','anio','mes','cobertura')
 BRANCHES = {
     'objetos': ('objeto','tipo_objeto','nombre','periodo','cantidad','moneda','costo_ventas',
-                'unidades_vendidas','stock_unidades','stock_valor'),
-    'actividades': ('actividad','nombre','centro','periodo','base'),
+                'unidades_vendidas','stock_unidades','stock_valor','distancia','duracion','tipo','nivel'),
+    'actividades': ('actividad','nombre','centro','periodo','base','tipo'),
     'centros': ('centro','tipo_centro','periodo','horas','area','trabajadores'),
-    'recursos': ('recurso','nombre','importe','cantidad','precio','base','periodo','moneda','escenario'),
+    'recursos': ('recurso','nombre','importe','cantidad','precio','base','periodo','moneda','escenario','actividad','destino','tipo','nota'),
     'departamentos': ('departamento','horas','area','trabajadores','periodo'),
     'reparto': ('recurso','produccion','periodo','escenario'),
-    'horas_oc': ('objeto','centro','actividad','horas','periodo'),
-    'ventas': ('objeto','cantidad','ventas','valor_venta','periodo','moneda','escenario','costo_ventas',
+    'horas_oc': ('objeto','centro','actividad','horas','periodo','cobertura'),
+    'ventas': ('objeto','cantidad','ventas','valor_venta','periodo','moneda','escenario','costo_ventas','semana',
                'unidades_vendidas','stock_unidades','stock_valor'),
     'materiales': ('objeto','material','cantidad','precio','periodo','moneda','escenario'),
     'tiempos': ('objeto','registro','cargo','horas','precio','periodo','escenario'),
     'bases': ('etapa','base','periodo','participantes','hoja_base'),
     'gastos': ('gasto','importe','periodo','moneda','escenario'),
+    'compras': ('recurso','tipo','cantidad_compra','precio','compra','periodo','moneda'),
+    'personal': ('cargo','sueldo','personas','cantidad','tipo','destino','actividad','vigencia','periodo','moneda','nota'),
+    'personal_reparto': ('cargo','destino','sueldo_asignado','actividad','vigencia','periodo','moneda'),
+    'cargas': ('cargo','concepto','importe','actividad','destino','periodo','moneda'),
+    'activos': ('activo','cantidad','valor_activo','vida','tasa','depreciacion','fecha_alta','actividad',
+                'destino','periodo','moneda','fecha','nota'),
+    'recurso_ac': ('recurso','actividad','proporcion','horas','periodo','moneda'),
+    'bases_recurso': ('recurso','nombre','base','periodo'),
+    'viajes': ('objeto','viajes','periodo','moneda'),
+    'compras_objeto': ('objeto','concepto','compra','importe','periodo','moneda','nota'),
+    'saldos_comerciales': ('objeto','inicio','cierre','base','periodo','moneda','nota'),
+    'costos_adquisicion': ('objeto','concepto','importe','periodo','moneda','nota'),
+    'detalle_alternativo': ('recurso','nombre','importe','proporcion','periodo','moneda','nota'),
+    'gastos_referencia': ('gasto','importe','periodo','moneda','nota'),
+    'perdidas_referencia': ('concepto','importe','periodo','moneda','nota'),
+    'inventario_fisico': ('objeto','importe','fecha','moneda','nota'),
+
 }
 REQUIRED = {
     'objetos': ('objeto',), 'actividades': ('actividad',), 'centros': ('centro',),
@@ -72,9 +115,78 @@ REQUIRED = {
     'horas_oc': ('objeto','horas'), 'ventas': ('objeto',),
     'materiales': ('objeto','material','cantidad','precio'), 'tiempos': ('objeto','horas','precio'),
     'bases': ('etapa','base'),
-    'gastos': ('gasto','importe'),
+    'gastos': ('gasto','importe'), 'compras': ('recurso','compra'),
+    'personal': ('cargo','sueldo'), 'personal_reparto': ('cargo','destino','sueldo_asignado'),
+    'cargas': ('cargo','concepto','importe'), 'activos': ('activo',),
+    'recurso_ac': ('recurso','actividad'),
+    'bases_recurso': ('recurso','base'), 'viajes': ('objeto','viajes'),
+    'compras_objeto': ('objeto','importe'), 'saldos_comerciales': ('objeto','inicio','cierre'),
+    'costos_adquisicion': ('objeto','concepto','importe'), 'detalle_alternativo': ('recurso','importe'),
+    'gastos_referencia': ('gasto','importe'), 'perdidas_referencia': ('concepto','importe'),
+    'inventario_fisico': ('objeto','importe','fecha'),
 }
 MONTHS = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split()
+
+
+HEADER_SIGNATURES = (
+    ('recurso_ac', ('recurso','actividad','proporcion')),
+    ('viajes', ('objeto','viajes')),
+    ('saldos_comerciales', ('objeto','inicio','cierre')),
+    ('bases_recurso', ('recurso','base')),
+
+    ('horas_oc', ('objeto','actividad','horas')),
+    ('horas_oc', ('objeto','centro','horas')),
+    ('ventas', ('objeto','ventas')),
+    ('ventas', ('objeto','valor_venta','cantidad')),
+    ('compras', ('recurso','compra')),
+    ('personal_reparto', ('cargo','destino','sueldo_asignado')),
+    ('personal', ('cargo','sueldo')),
+    ('cargas', ('cargo','concepto','importe')),
+    ('activos', ('activo','valor_activo')),
+    ('activos', ('activo','depreciacion')),
+    ('recursos', ('recurso','importe')),
+    ('actividades', ('actividad','nombre')),
+    ('materiales', ('objeto','material','cantidad','precio')),
+    ('objetos', ('objeto','tipo_objeto')),
+)
+
+
+def excluded_sheet(title):
+    words = normalized(title)
+    return any(mark in words for mark in ('alternativ','referencia','agregado','lectura','pendientes',
+                                          'inventarios','perdidas','supuestos','procedencia'))
+
+
+def selected_periods(profile):
+    return profile.get('periodos_seleccionados', profile.get('periodos', []))
+
+
+def costing_periods(profile):
+    periods = sorted(set(profile.get('periodos', [])))
+    years_with_detail = {period[:4] for period in periods if len(period) == 7}
+    return [period for period in periods if period not in years_with_detail]
+
+
+def full_year_periods(profile):
+    periods = costing_periods(profile)
+    available = set(periods)
+    years = {}
+    for year in dict.fromkeys(period[:4] for period in periods):
+        months = [f'{year}-{month:02}' for month in range(1, 13)]
+        if set(months) <= available:
+            years[year] = months
+        elif year in available:
+            years[year] = [year]
+    return years
+
+
+def period_identifier(profile):
+    periods = selected_periods(profile)
+    if not periods:
+        return ''
+    if len(periods) == 1:
+        return periods[0]
+    return f'{periods[0]} a {periods[-1]}'
 
 
 def period_key(value, year=None, month=None):
@@ -110,10 +222,36 @@ def money_code(value):
 
 def sheet_kind(title):
     words=normalized(title)
-    if any(mark in words for mark in ('alternativ','referencia','agregado','semanal','lectura','pendientes','inventarios','perdidas')):
+    if words.startswith(('inventarios mensuales','inventario contable','saldos mensuales')):
+        return 'saldos_comerciales'
+    if words.startswith(('inventario fisico','conteo fisico')):
+        return 'inventario_fisico'
+    if words.startswith(('perdidas inventario','perdidas de inventario')):
+        return 'perdidas_referencia'
+    if words.startswith(('costos adquisicion','costos de adquisicion','costos de compra','gastos de adquisicion')):
+        return 'costos_adquisicion'
+    if 'alternativ' in words and ('detalle' in words or 'admin' in words):
+        return 'detalle_alternativo'
+    if words.startswith('gastos') and ('referencia' in words or 'escenario' in words):
+        return 'gastos_referencia'
+    if words.startswith(('viajes','frecuencias de viaje')):
+        return 'viajes'
+    if any(mark in words for mark in ('alternativ','referencia','agregado','lectura','pendientes','inventarios','perdidas')):
         return ''
     if words in ('empresa','datos empresa','datos de la empresa','perfil empresarial','identificacion','informacion general','ficha abc','periodo','periodos'):
         return 'meta'
+    if words in ('materiales','compras','adquisiciones','compras de materiales','adquisiciones de materiales'):
+        return 'compras'
+    if words in ('personal','nomina','planilla','remuneraciones'):
+        return 'personal'
+    if words.startswith(('distribucion personal','reparto personal','distribucion de personal')):
+        return 'personal_reparto'
+    if words.startswith(('cargas laborales','cargas sociales','aportes patronales')):
+        return 'cargas'
+    if words.startswith(('activos','bienes de uso','depreciacion')):
+        return 'activos'
+    if words.startswith(('ec ac','inductores ec ac','recurso actividad','asignacion recursos')):
+        return 'recurso_ac'
     if words.startswith(('horas ','tiempos por centro','inductores ac oc','bases ac oc')):
         return 'horas_oc'
     if words in ('objetos','objetos costo','objetos de costo','ordenes de servicio','ordenes de trabajo','ordenes','productos','servicios'):
@@ -126,7 +264,9 @@ def sheet_kind(title):
         return 'departamentos'
     if words.startswith('reparto directo'):
         return 'reparto'
-    if words in ('bases reparto','bases de reparto','inductores','inductores recursos'):
+    if words in ('inductores recursos','inductores de recursos','bases de recursos'):
+        return 'bases_recurso'
+    if words in ('bases reparto','bases de reparto','inductores'):
         return 'bases'
     if words.startswith(('ventas','ingresos por orden')):
         return 'ventas'
@@ -151,10 +291,12 @@ def is_data(value):
 
 
 class ProfileReader:
-    def __init__(self, filename):
+    def __init__(self, filename, suggestions=None):
         self.filename=filename
+        self.suggestions=suggestions or {}
         self.metadata=defaultdict(list)
         self.tables=defaultdict(list)
+        self.notes=[]
         self.current=None
         self.columns={}
 
@@ -164,6 +306,7 @@ class ProfileReader:
         self.columns={}
         self.headers=()
         self.vertical=False
+        self.suggestion=self.suggestions.get(title) if not excluded_sheet(title) else None
 
     def field(self,value,row,col,header):
         if isinstance(value,date):
@@ -172,8 +315,31 @@ class ProfileReader:
             value=str(value)
         return {'valor':value,'hoja':self.title,'celda':f'{get_column_letter(col+1)}{row}','encabezado':str(header)}
 
-    def add_row(self,index,values):
+    def detect_columns(self, labels):
+        fields = set(META).union(*BRANCHES.values())
+        matches = {key: next((i for i, label in enumerate(labels) if label in ALIASES[key]), None)
+                   for key in fields}
+        matches = {key: index for key, index in matches.items() if index is not None}
+        if not self.current and not excluded_sheet(self.title):
+            for kind, signatures in HEADER_SIGNATURES:
+                if all(field in matches for field in signatures):
+                    self.current = kind
+                    break
+        if self.current=='compras' and 'objeto' in matches and 'recurso' not in matches:
+            self.current='compras_objeto'
+            if 'compra' in matches and 'importe' not in matches:
+                matches['importe']=matches['compra']
+        if self.current=='bases_recurso' and {'recurso','actividad'}<=matches.keys():
+            self.current='recurso_ac'
         if not self.current:
+            return {}
+        fields = META if self.current == 'meta' else (*BRANCHES.get(self.current, ()), 'anio', 'mes')
+        return {field: matches[field] for field in fields if field in matches}
+
+    def add_row(self,index,values):
+        if not self.current and any(term in normalized(self.title) for term in ('lectura','pendientes')):
+            if len(values)>1 and isinstance(values[1],str) and is_data(values[0]) and normalized(values[0]) not in ('tema','dato'):
+                self.notes.append(self.field(values[1],index,1,values[0]))
             return
         if self.columns:
             if values==self.headers:
@@ -183,9 +349,30 @@ class ProfileReader:
         labels=tuple(normalized(cell_text(value)) for value in values)
         if not any(labels):
             return
-        fields=META if self.current=='meta' else BRANCHES[self.current]
-        found={key:next((i for i,l in enumerate(labels) if l in ALIASES[key]),None) for key in fields}
-        found={key:i for key,i in found.items() if i is not None}
+        if self.suggestion and index == self.suggestion['fila_encabezados']:
+            kind=self.suggestion['tipo']
+            found=self.suggestion['columnas']
+            if all(col<len(labels) and labels[col] for col in found.values()):
+                # Columns already identified by the local reader take precedence.
+                known=self.detect_columns(labels)
+                if (not self.current or self.current==kind) and not (
+                        self.current and all(field in known for field in REQUIRED.get(self.current,()))):
+                    conflicting=any(field in known and known[field]!=col for field,col in found.items())
+                    for field,col in found.items():
+                        incompatible={
+                            'importe':('compra','adquisicion','venta','adquisiciones'),
+                            'cantidad':('vendida','vendidas','ventas'),
+                            'depreciacion':('adquisicion','compra','tasa','vida'),
+                        }
+                        conflicting |= bool(set(labels[col].split()) & set(incompatible.get(field,())))
+                    if not conflicting:
+                        self.current=kind
+                        self.columns={**known,**found}
+                        self.headers=values
+                        return
+        found = self.detect_columns(labels)
+        if not self.current:
+            return
         if self.current=='meta' and len(labels)>=2:
             if labels[0] in ('campo','dato','concepto','parametro','atributo') and labels[1] in ('valor','dato','descripcion','detalle'):
                 self.vertical=True
@@ -210,21 +397,23 @@ class ProfileReader:
     def add_record(self,index,values):
         row={key:self.field(values[col],index,col,self.headers[col]) for key,col in self.columns.items()
              if col<len(values) and cell_text(values[col])}
+        if 'periodo' not in row and 'anio' in row:
+            value=period_key(None,row['anio']['valor'],row.get('mes',{}).get('valor'))
+            if value:
+                year=row['anio']
+                month=row.get('mes')
+                row['periodo']={**year,'valor':value}
+                if month:
+                    row['periodo']['celda']=f'{year["celda"]}, {month["celda"]}'
+                    row['periodo']['encabezado']=f'{year["encabezado"]}, {month["encabezado"]}'
         if self.current=='meta':
-            if 'periodo' not in row and 'anio' in row:
-                value=period_key(None,row['anio']['valor'],row.get('mes',{}).get('valor'))
-                if value:
-                    year=row['anio']
-                    month=row.get('mes')
-                    row['periodo']={**year,'valor':value}
-                    if month:
-                        row['periodo']['celda']=f'{year["celda"]}, {month["celda"]}'
-                        row['periodo']['encabezado']=f'{year["encabezado"]}, {month["encabezado"]}'
             for key,field in row.items():
                 self.metadata[key].append(field)
             return
         identity=REQUIRED[self.current][0]
         if identity in row and is_data(row[identity]['valor']) and normalized(row[identity]['valor']) not in ALIASES[identity]:
+            if 'periodo' in row and self.current == 'ventas' and 'semanal' in normalized(self.title):
+                row.setdefault('semana', {**row['periodo'], 'valor': 'detalle semanal'})
             self.tables[self.current].append(row)
 
     def profile(self):
@@ -240,12 +429,11 @@ class ProfileReader:
             if key:
                 periods[key]=field
         if not periods:
-            for table in ('objetos','recursos','ventas'):
+            for table in ('objetos','recursos','ventas','compras','personal','activos','cargas','horas_oc'):
                 for row in self.tables[table]:
                     if 'periodo' in row and (key:=period_key(row['periodo']['valor'])):
                         periods.setdefault(key,row['periodo'])
-                if periods:
-                    break
+
         fields, conflicts, missing, completed, evidences={}, [], [], [], []
         names={'empresa':'Empresa','rubro':'Actividad o rubro','sistema_actual':'Sistema de referencia','moneda':'Moneda'}
         info=defaultdict(list,self.metadata)
@@ -288,7 +476,13 @@ class ProfileReader:
             evidences.extend(self.cite(item) for item in (object_refs[:1]+object_refs[-1:] if len(object_refs)>1 else object_refs))
         else:
             missing.append('Objetos de costo')
-        for kind,label in (('recursos','recursos'),('actividades','actividades'),
+        if self.tables['recursos']:
+            ids={normalized(get(row,'recurso')) for row in self.tables['recursos']}
+            completed.append(f'{len(ids)} recursos distintos · {len(self.tables["recursos"])} registros')
+            evidences.append(self.cite(self.tables['recursos'][0]['recurso']))
+        if declared := len({get(row,'actividad') for row in self.tables['actividades'] if get(row,'base')}):
+            completed.append(f'{declared} actividades con inductor declarado')
+        for kind,label in (('viajes','registros de viajes'),('bases_recurso','inductores de recursos'),('actividades','actividades'),
                            ('centros','centros de costo'),('departamentos','bases departamentales'),
                            ('horas_oc','registros de horas por objeto'),('bases','reglas de reparto'),
                            ('materiales','registros de materiales por orden'),('tiempos','registros de tiempos por orden')):
@@ -297,10 +491,22 @@ class ProfileReader:
                 evidences.append(self.cite(next(iter(self.tables[kind][0].values()))))
         return {'empresa':fields.get('empresa',''),'rubro':fields.get('rubro',''),
                 'sistema_actual':fields.get('sistema_actual',''),'moneda':fields.get('moneda',''),
-                'periodos':list(periods),'objetos':list(objects),'pendientes':missing,
+                'periodos':sorted(periods),'cobertura_periodos':self.period_coverage(), 'objetos':list(objects),'pendientes':missing,
                 'conflictos':conflicts,'completos':completed,'evidencias':list(dict.fromkeys(evidences)),
                 'datos_fuente':{key:rows for key,rows in self.tables.items() if rows},
-                'archivo_fuente':self.filename,'version_lectura':2}
+                'archivo_fuente':self.filename,'version_lectura':4,'notas_fuente':self.notes}
+
+    def period_coverage(self):
+        coverage = {}
+        for item in self.metadata['cobertura']:
+            text = normalized(item['valor'])
+            months = [i for i, month in enumerate(MONTHS, 1) if month in text.split()]
+            period = next((field for field in self.metadata['periodo']
+                           if re.search(r'\d+$',field['celda'])[0] == re.search(r'\d+$',item['celda'])[0]), None)
+            year = period_key(period['valor']) if period else ''
+            if len(year) == 4 and len(months) == 2:
+                coverage[year] = [f'{year}-{month:02}' for month in range(months[0], months[1] + 1)]
+        return coverage
 
     def cite(self,field):
         return f'{self.filename} / {field["hoja"]}!{field["celda"]} ({field["encabezado"]})'

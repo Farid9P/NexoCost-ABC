@@ -36,7 +36,8 @@ class Card:
 
 
 def layouts(model):
-    validate_model(model)
+    if not model.get('borrador'):
+        validate_model(model)
     adjacency = defaultdict(set)
     cards_by_kind = {kind: [] for kind in STYLES}
     for node in model['nodes']:

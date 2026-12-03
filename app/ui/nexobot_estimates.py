@@ -95,6 +95,10 @@ class EstimateReview(tk.Toplevel):
         if row is None:
             self.show_note('Seleccione el valor que desea editar.')
             return
+        from ..nexobot.aggregate import GLOBAL_EXPLANATION, GLOBAL_UNIT
+        if row['criterio']==GLOBAL_UNIT:
+            self.show_note(GLOBAL_EXPLANATION)
+            return
         current=self.current()
         prompt='Escriba una fracción o un porcentaje, por ejemplo 0,25 o 25%.' if row['metodo']=='percentage' else 'Escriba la cantidad estimada.'
         entered=simpledialog.askstring('Modificar estimación',f'{row["dato"]}\n{prompt}',

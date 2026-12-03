@@ -133,7 +133,11 @@ def recommend(profile, company_type):
     elements = profile.get("elementos", {})
     source=profile.get('datos_fuente',{})
     direct, activities, centers = ROUTES
-    if source.get('centros') and source.get('horas_oc') and (source.get('departamentos') or source.get('bases')):
+    if source.get('compras_objeto') and not (source.get('actividades') or source.get('centros')):
+        selected=direct
+        reason=('La fuente contiene un objeto comercial y entradas de compras e inventarios. '
+                'La ruta directa permite representar el costo histórico agregado cuando los saldos concilian.')
+    elif source.get('centros') and source.get('horas_oc') and (source.get('departamentos') or source.get('bases')):
         selected=centers
         reason=("El Excel registra centros de costos, bases de reparto y horas por centro y objeto. "
                 "La ruta con centros permite separar los costos compartidos de la actividad que finalmente atiende cada objeto.")
@@ -148,7 +152,7 @@ def recommend(profile, company_type):
         selected = activities
         reason = "La ruta por actividades permite explicar cómo los procesos consumen recursos y cómo ese costo llega a cada objeto."
     return selected, (
-        f"Recomendación: {selected}.\n{reason}\n\n"
+        f"Sector identificado: {kind}. Recomendación: {selected}.\n{reason}\n\n"
         f"1. {direct}. Ventaja: rápida con costos identificables. Límite: explica poco si varias actividades comparten recursos.\n"
         f"2. {activities}. Ventaja: muestra dónde se consumen los recursos. Límite: exige medir inductores por actividad.\n"
         f"3. {centers}. Ventaja: rastrea costos compartidos entre áreas. Límite: requiere bases adicionales y más mantenimiento.\n\n"
@@ -181,7 +185,8 @@ def model_from_profile(profile, route):
     return model
 
 
-def audit_template(path, account, project, version, *, book=None, check=lambda: None):
+def audit_template(path, account, project, version, *, book=None, check=lambda: None,
+                   model=None, period='', currency='', confirmed=(), proposed=()):
     """Identify fields before calculation. Estimates only use the workbook as evidence."""
     own_book = book is None
     if own_book:
@@ -193,8 +198,30 @@ def audit_template(path, account, project, version, *, book=None, check=lambda: 
         identity = next(book["Identidad"].iter_rows(min_row=2,max_row=2,max_col=3,values_only=True), ())
         if identity != (account["id"], project, version):
             raise ValueError("La plantilla pertenece a otra empresa, proyecto o versión.")
+        if model is not None:
+            import json
+            stored=''.join(str(row[0] or '') for row in book['Modelo'].iter_rows(min_row=2,max_col=1,values_only=True))
+            if not stored or json.loads(stored)!=model:
+                raise ValueError('La plantilla no coincide con el modelo confirmado.')
+        if period and book['Periodo']['A2'].value not in (None,period):
+            raise ValueError('El periodo de la plantilla no coincide con el costeo seleccionado.')
+        if currency and currency!='desconocido' and book['Periodo']['B2'].value not in (None,currency):
+            raise ValueError('La moneda de la plantilla no coincide con el Excel fuente.')
         missing, optional, completed, estimates = [], [], [], []
         groups = defaultdict(list)
+        from .aggregate import GLOBAL_UNIT, approved_global_units
+        global_ids=approved_global_units(book)
+        rows_by_key={(row['tabla'],row['elemento'],row['campo']):row for row in (*proposed,*confirmed)}
+        def restore(sheet, cell, element, field, current):
+            if current not in (None,''):
+                return
+            row=rows_by_key.get((sheet,element,field))
+            if row:
+                estimates.append((sheet,cell,row['valor'],{
+                    'criterio':row.get('criterio','Valor fuente'),'justificacion':row.get('justificacion',''),
+                    'archivo':row.get('archivo',''),'origen':row.get('origen',''),
+                    'incertidumbre':row.get('incertidumbre',''),'referencia':row,
+                }))
 
         def record(sheet, cell, label, value, required=True):
             check()
@@ -213,6 +240,7 @@ def audit_template(path, account, project, version, *, book=None, check=lambda: 
                 continue
             if qty is None and unit is None:
                 record("Recursos", f"C{row}", f"{name} · importe (o cantidad y costo unitario)", amount)
+                restore('Recursos',f'C{row}',ident,'importe_reportado',amount)
             else:
                 record("Recursos", f"D{row}", f"{name} · cantidad", qty)
                 record("Recursos", f"E{row}", f"{name} · costo unitario", unit)
@@ -221,15 +249,32 @@ def audit_template(path, account, project, version, *, book=None, check=lambda: 
                     if known:
                         estimates.append(("Recursos", f'{"D" if qty is None else "E"}{row}',
                                           str(number(amount, name) / known), "Importe de la misma fila ÷ factor informado"))
+        actual_links=set()
+        distribution=[]
         for row, (source, target, method, unit, value) in enumerate(book["Inductores"].iter_rows(min_row=2, max_col=5, values_only=True), 2):
             if source:
                 cell = f"E{row}"
+                link=(source,target,method,unit or '')
+                if link in actual_links:
+                    raise ValueError('La plantilla contiene relaciones duplicadas.')
+                actual_links.add(link)
+                distribution.append((source,target,cell,value))
                 record("Inductores", cell, f"{source} → {target}", value)
+                restore('Inductores',cell,f'{source} → {target}','valor',value)
                 groups[(source, method, unit)].append((cell, value))
         for (_, method, _), rows in groups.items():
             pending = [cell for cell, value in rows if value in (None, "")]
             known = [number(value, "Inductor") for _, value in rows if value not in (None, "")]
+            total=sum(known)
+            if method=='percentage' and (total>Decimal('1.000000001') or
+                                       not pending and abs(total-1)>Decimal('0.000000001')):
+                raise ValueError('Los porcentajes deben sumar 100 % por origen.')
+            if method=='quantity' and not pending and not total:
+                raise ValueError('La base total debe ser mayor que cero por origen.')
             if not pending:
+                continue
+            occupied={(name,cell) for name,cell,_,_ in estimates}
+            if any(('Inductores',cell) in occupied for cell in pending):
                 continue
             candidates = []
             if method == "direct":
@@ -244,7 +289,14 @@ def audit_template(path, account, project, version, *, book=None, check=lambda: 
         ):
             if not ident:
                 continue
-            record("Objetos", f"C{row}", f"{name} · producción", qty)
+            assumption=rows_by_key.get(('Objetos',ident,'cantidad'),{})
+            is_global=ident in global_ids or assumption.get('criterio')==GLOBAL_UNIT
+            if is_global and qty not in (None,'') and (
+                    ident in global_ids or assumption.get('estado')=='confirmada') and number(qty,name)!=1:
+                raise ValueError(f'{name}: la unidad de análisis global aprobada debe ser 1.')
+            label='unidad de análisis global' if is_global else 'producción'
+            record("Objetos", f"C{row}", f"{name} · {label}", qty)
+            restore('Objetos',f'C{row}',ident,'cantidad',qty)
             record("Objetos", f"D{row}", f"{name} · ventas", sales, False)
             if any(v is not None for v in (sold, initial_qty, initial_value)):
                 for col, label, value in zip(("F", "G", "H"), ("unidades vendidas", "saldo inicial", "valor inicial"),
@@ -255,6 +307,17 @@ def audit_template(path, account, project, version, *, book=None, check=lambda: 
         for row, (name, value) in enumerate(book["Gastos"].iter_rows(min_row=2, max_col=2, values_only=True), 2):
             if name:
                 record("Gastos", f"B{row}", str(name), value, False)
+        if model is not None:
+            from .template_plan import validate_distributions
+            if actual_links!={(edge['source'],edge['target'],edge['method'],edge.get('unit') or '')
+                              for edge in model['edges']}:
+                raise ValueError('Los inductores no coinciden con las relaciones del modelo confirmado.')
+            available={cell:value for sheet,cell,value,_ in estimates if sheet=='Inductores'}
+            measured=[{'tabla':'Inductores','elemento':f'{source} → {target}','campo':'valor',
+                       'valor':value if value not in (None,'') else available[cell]}
+                      for source,target,cell,value in distribution
+                      if value not in (None,'') or cell in available]
+            validate_distributions(model,measured)
         return completed, missing, optional, estimates
     finally:
         if own_book:
@@ -262,8 +325,11 @@ def audit_template(path, account, project, version, *, book=None, check=lambda: 
 
 
 def apply_estimates(source, destination, estimates):
+    from .aggregate import GLOBAL_EXPLANATION, GLOBAL_UNIT, approved_global_units
+
     book = openpyxl.load_workbook(source)
     try:
+        global_ids=approved_global_units(book)
         trace = book["Supuestos ABC"] if "Supuestos ABC" in book else book.create_sheet("Supuestos ABC")
         if trace["A1"].value is None:
             trace.append(["Hoja", "Celda", "Valor estimado", "Base confirmada"])
@@ -271,7 +337,40 @@ def apply_estimates(source, destination, estimates):
             if book[sheet][cell].value not in (None, ""):
                 raise ValueError(f"{sheet}!{cell} ya tiene un valor.")
             book[sheet][cell] = float(number(value, f"{sheet}!{cell}"))
-            trace.append([sheet, cell, str(value), basis])
+            if isinstance(basis,dict):
+                entry=basis['referencia']
+                is_global=entry.get('criterio')==GLOBAL_UNIT
+                if is_global or entry.get('tipo')!='estimado':
+                    if 'Procedencia' not in book:
+                        reference=book.create_sheet('Procedencia')
+                        reference.append(('tabla','elemento','campo','valor','archivo','hoja','celda',
+                                          'sha256','estado','origen','criterio'))
+                    reference=book['Procedencia']
+                    fields=[item.value for item in reference[1]]
+                    if not any(row[:3]==(entry['tabla'],entry['elemento'],entry['campo'])
+                               for row in reference.iter_rows(min_row=2,values_only=True)):
+                        reference.append(['confirmada' if field=='estado' else entry.get(field) for field in fields])
+                    if not is_global:
+                        continue
+                    from openpyxl.comments import Comment
+                    book[sheet][cell].comment=Comment(GLOBAL_EXPLANATION,'NEXO-COST')
+                    book[sheet][cell].fill=PatternFill('solid',fgColor='FFF0B3')
+                    if 'Instrucciones' in book and not any(
+                            row[0]==GLOBAL_UNIT for row in book['Instrucciones'].values):
+                        book['Instrucciones'].append([GLOBAL_UNIT,GLOBAL_EXPLANATION])
+                    if entry['elemento'] in global_ids:
+                        continue
+            else:
+                basis={'criterio':basis,'justificacion':'Se aplica la base informada de la misma plantilla.',
+                       'origen':f'{sheet}!{cell}','incertidumbre':'Alta'}
+            if trace['A1'].value=='Grupo':
+                trace.append(['Revisión',f'{sheet}!{cell}',float(number(value,cell)),basis['criterio'],
+                              basis.get('justificacion'),basis.get('archivo'),basis.get('origen'),
+                              basis.get('incertidumbre'),sheet,
+                              entry['elemento'] if isinstance(basis.get('referencia'),dict) else None,
+                              entry['campo'] if isinstance(basis.get('referencia'),dict) else cell])
+            else:
+                trace.append([sheet,cell,str(value),basis['criterio']])
         book.save(destination)
     finally:
         book.close()

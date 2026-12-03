@@ -3,12 +3,14 @@ import openpyxl
 from openpyxl.styles import Font,PatternFill
 from docx import Document
 
+from .aggregate import present_objects
+
 
 def export_excel(path,result):
     wb=openpyxl.Workbook();wb.remove(wb.active)
     meta=wb.create_sheet('Contexto');meta.append(['Periodo','Moneda']);meta.append([result.get('periodo'),result.get('moneda')])
     for name in ('asignaciones','objetos','estado_resultados','gastos','resumen'):
-        rows=result.get(name,[])
+        rows=present_objects(result) if name=='objetos' else result.get(name,[])
         if not rows:continue
         ws=wb.create_sheet(name[:31]);ws.append(list(rows[0]))
         for row in rows:
@@ -31,7 +33,7 @@ def export_word(path,result,company):
     doc=Document();doc.add_heading('Informe de costeo ABC',0);doc.add_paragraph(company)
     doc.add_paragraph(f'Periodo: {result["periodo"]} · Moneda: {result["moneda"]}')
     for name in ('objetos','estado_resultados','gastos','resumen'):
-        rows=result.get(name,[])
+        rows=present_objects(result) if name=='objetos' else result.get(name,[])
         if not rows:continue
         doc.add_heading(name.replace('_',' ').title(),1)
         table=doc.add_table(rows=1,cols=len(rows[0]));table.style='Light Shading Accent 1'

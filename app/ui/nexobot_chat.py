@@ -16,8 +16,7 @@ MUTED = "#5B6878"
 AVATARS = RESOURCE_DIR / "parte_visual" / "NEXI" / "avatares_web"
 
 
-def speak(text, on_error):
-    """Windows speech reads message text from stdin; chat never becomes a command."""
+class SpeechPlayback:
     script = """
     Add-Type -AssemblyName System.Speech
     [Console]::InputEncoding = [Text.Encoding]::UTF8
@@ -30,14 +29,54 @@ def speak(text, on_error):
         $voice.Speak([Console]::In.ReadToEnd())
     } finally { $voice.Dispose() }
     """
-    try:
-        subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-            input=text.encode("utf-8"), capture_output=True, check=True, timeout=120,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except (OSError, subprocess.SubprocessError):
-        on_error()
+
+    def __init__(self, text):
+        self.lock = threading.Lock()
+        self.cancelled = False
+        self.failed = False
+        self.process = None
+        self.thread = threading.Thread(target=self.run, args=(text,), daemon=True)
+        self.thread.start()
+
+    def run(self, text):
+        try:
+            with self.lock:
+                if self.cancelled:
+                    return
+                self.process = subprocess.Popen(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", self.script],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                process = self.process
+            try:
+                process.communicate(text.encode("utf-8"), timeout=120)
+            except subprocess.TimeoutExpired:
+                self.terminate(process)
+                process.communicate()
+                self.failed = True
+            else:
+                self.failed = process.returncode != 0
+        except (OSError, subprocess.SubprocessError):
+            self.failed = True
+        finally:
+            with self.lock:
+                self.process = None
+
+    @staticmethod
+    def terminate(process):
+        if process.poll() is None:
+            try:
+                process.kill()
+            except OSError:
+                if process.poll() is None:
+                    raise
+
+    def cancel(self):
+        with self.lock:
+            self.cancelled = True
+            if self.process is not None:
+                self.terminate(self.process)
 
 
 class ChatView(tk.Frame):
@@ -53,7 +92,6 @@ class ChatView(tk.Frame):
         self.preview_row = None
         self.preview_text = None
         self.last_reply = ""
-        self.voice_error = threading.Event()
         self.voice = tk.BooleanVar(self, voice)
         self.save_voice = save_voice
 
@@ -101,6 +139,7 @@ class ChatView(tk.Frame):
         ttk.Checkbutton(audio, text="Leer respuestas en voz alta", variable=self.voice,
                         command=self.change_voice).pack(side="left")
         ttk.Button(audio, text="Escuchar", command=lambda: self.read(self.last_reply)).pack(side="right")
+        self.stop_audio_button = ttk.Button(audio, text="Detener audio", command=self.stop_audio)
         self.voice_status = tk.Label(self, bg=BACKGROUND, fg=MUTED, font=("Segoe UI", 9))
         self.voice_status.pack(fill="x")
 
@@ -229,7 +268,7 @@ class ChatView(tk.Frame):
             child.destroy()
         self.bubbles.clear()
         self.last_reply = ""
-        self.audio_queue.clear()
+        self.stop_audio()
 
     def working(self, stage=None):
         if self.animation_timer is not None:
@@ -256,7 +295,7 @@ class ChatView(tk.Frame):
 
     def change_voice(self):
         if not self.voice.get():
-            self.audio_queue.clear()
+            self.stop_audio()
         if self.save_voice:
             self.save_voice(self.voice.get())
 
@@ -269,26 +308,40 @@ class ChatView(tk.Frame):
 
     def play_next(self):
         if not self.audio_queue:
+            self.stop_audio_button.pack_forget()
             return
         self.voice_status.configure(text="")
-        self.voice_error.clear()
+        self.stop_audio_button.pack(side="right", padx=6)
         text = self.audio_queue.popleft()
-        self.speaking = threading.Thread(target=speak, args=(text, self.voice_error.set), daemon=True)
-        self.speaking.start()
-        self.audio_timer = self.after(200, self.check_voice)
+        playback = self.speaking = SpeechPlayback(text)
+        self.audio_timer = self.after(80, self.check_voice, playback)
 
-    def check_voice(self):
+    def check_voice(self, playback):
+        if playback is not self.speaking:
+            return
         self.audio_timer = None
-        if self.voice_error.is_set():
+        if playback.thread.is_alive():
+            self.audio_timer = self.after(80, self.check_voice, playback)
+            return
+        self.speaking = None
+        if playback.failed:
             self.audio_queue.clear()
             self.voice_status.configure(text="Windows no pudo reproducir la voz.")
-        elif self.speaking.is_alive():
-            self.audio_timer = self.after(200, self.check_voice)
-        else:
-            self.play_next()
+        self.play_next()
+
+    def stop_audio(self):
+        self.audio_queue.clear()
+        if self.audio_timer is not None:
+            self.after_cancel(self.audio_timer)
+            self.audio_timer = None
+        playback, self.speaking = self.speaking, None
+        if playback is not None:
+            playback.cancel()
+        self.stop_audio_button.pack_forget()
 
     def destroy(self):
-        for timer in (self.animation_timer, self.audio_timer, self.scroll_timer, self.resize_timer):
+        self.stop_audio()
+        for timer in (self.animation_timer, self.scroll_timer, self.resize_timer):
             if timer is not None:
                 self.after_cancel(timer)
         super().destroy()
