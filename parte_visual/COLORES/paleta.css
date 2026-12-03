@@ -1,0 +1,12 @@
+:root {
+  --nexocost-azul: #082858;
+  --nexocost-turquesa: #00A889;
+  --nexocost-fondo: #F3F7F9;
+  --nexocost-turquesa-claro: #EAF8F5;
+  --nexocost-gris: #5B6878;
+  --nexocost-blanco: #FFFFFF;
+  --nexocost-negro: #000000;
+
+  --nexocost-font-display: "Montserrat", "Poppins", Arial, sans-serif;
+  --nexocost-font-body: "Inter", "Open Sans", Arial, sans-serif;
+}

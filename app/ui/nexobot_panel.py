@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 from ..nexobot.accounts import local_root
 from ..nexobot.client import Client
+from .nexobot_chat import ChatView, timestamp
 
 
 def active_context(app):
@@ -21,44 +22,55 @@ def active_context(app):
             'regla_del_caso':'Modelo compatible: materiales directos al producto; MOD por actividad. El margen bruto del caso incluye todo el costo de fabricación y soporte; no hay resultado operativo sin gastos.'}
 
 
-def install(app):
-    window=tk.Toplevel(app);window.withdraw();window.title('NexoBot · Consulta del periodo activo');window.geometry('480x650')
+def install(app, guide=None, account_root=None):
+    root=account_root or local_root()
+    window=tk.Toplevel(app);window.withdraw();window.title('NexoBot · Consulta del periodo activo');window.geometry('530x710')
+    window.minsize(425,450)
     window.protocol('WM_DELETE_WINDOW',window.withdraw)
-    log=tk.Text(window,wrap='word',state='disabled',bg='#F0FDFA');log.pack(fill='both',expand=True,padx=10,pady=10)
-    entry=ttk.Entry(window);entry.pack(fill='x',padx=10)
-    usage=ttk.Label(window,text=Client(local_root()).usage_text(),wraplength=440);usage.pack(padx=10,pady=6)
+    chat=ChatView(window,lambda:send(),(lambda:guide(attach=True)) if guide else None)
+    chat.pack(fill='both',expand=True,padx=8,pady=8)
+    usage=ttk.Label(window,text=Client(root).usage_text(),wraplength=420);usage.pack(padx=10,pady=6)
     path=Path(app.db_path).parent/'conversacion_nexobot.json'
     pending=queue.Queue();history=json.loads(path.read_text(encoding='utf-8')) if path.exists() else [];busy=[False]
-    def append(role,text,save=True):
+    def append(role,text,save=True,hour=None):
+        hour=hour or (timestamp() if save else None)
         if save:
-            history.append({'role':role,'text':text})
+            history.append({'role':role,'text':text,'hora':hour})
             temporary=path.with_suffix('.tmp');temporary.write_text(json.dumps(history,ensure_ascii=False),encoding='utf-8');temporary.replace(path)
         label=(getattr(app,'nombre_registrado','') or 'Tú') if role=='Usuario' else role
-        log.configure(state='normal');log.insert('end',f'{label}: {text}\n\n');log.configure(state='disabled');log.see('end')
-    for message in history:append(message['role'],message['text'],False)
+        chat.append(role,text,label,hour,announce=save)
+    for message in history:append(message['role'],message['text'],False,message.get('hora'))
     def send():
         if busy[0]:return
-        question=entry.get().strip()
+        question=chat.entry.get().strip()
         if not question:return
-        entry.delete(0,'end');append('Usuario',question)
+        chat.entry.delete(0,'end');append('Usuario',question)
         context=active_context(app);context['historial']=history[-6:]
         from ..nexobot.local_answers import answer
         local=answer(question,{'periodo':(app.analisis or {}).get('titulo','Sin seleccionar'),'moneda':'PEN',
                              'objetos':[{'Objeto':r.get('codigo_producto',r.get('codigo_ot','Objeto')),'Costo total':r['costo_total_ot'],
                                          'Cantidad':r['cantidad_producida'],'Costo unitario':r['costo_unitario_ot']} for r in context['hoja_costos']]})
-        if local:append('NexoBot',local);return
         busy[0]=True
+        chat.working('Consultando el periodo activo' if local else 'Analizando la consulta')
         def worker():
-            try:pending.put(Client(local_root()).ask(question,context)['respuesta'])
+            try:pending.put(local or Client(root).ask(question,context)['respuesta'])
             except Exception as exc:pending.put(str(exc))
         threading.Thread(target=worker,daemon=True).start()
+        window.after(150,poll)
     def poll():
         try:
-            append('NexoBot',pending.get_nowait());busy[0]=False
-            usage.configure(text=Client(local_root()).usage_text())
-        except queue.Empty:pass
-        app.after(150,poll)
-    ttk.Button(window,text='Enviar',command=send).pack(pady=8);entry.bind('<Return>',lambda e:send())
+            reply=pending.get_nowait()
+        except queue.Empty:
+            window.after(150,poll)
+            return
+        busy[0]=False
+        chat.working()
+        append('NexoBot',reply)
+        usage.configure(text=Client(root).usage_text())
     if not history:append('NexoBot','Puede preguntar: ¿Qué compone el costo? ¿Qué periodo estoy analizando? ¿Qué actividad consume más recursos?')
-    ttk.Button(app,text='NexoBot',command=lambda:(window.deiconify(),window.lift())).place(relx=1,x=-20,y=12,anchor='ne')
-    app.after(150,poll)
+    actions=ttk.Frame(app.header_frame)
+    actions.grid(row=2,column=0,columnspan=3,padx=8,pady=(0,6),sticky='e')
+    ttk.Button(actions,text='NexoBot',command=lambda:(window.deiconify(),window.lift())).pack(side='left')
+    if guide:
+        ttk.Button(actions,text='Preparar costeo con Nexi',command=guide).pack(side='left',padx=(6,0))
+        ttk.Button(window,text='Abrir preparación de costeo',command=guide).pack(pady=(0,6))

@@ -9,6 +9,10 @@ def parse_profile(text):
         if not isinstance(profile.get(field),str):raise ValueError(f'La interpretación necesita el campo {field}.')
     for field in ('periodos','objetos','pendientes','evidencias'):
         if not isinstance(profile.get(field),list) or any(not isinstance(v,str) for v in profile[field]):raise ValueError(f'La interpretación necesita una lista de {field}.')
+    if not isinstance(profile.get('rubro',''),str):
+        raise ValueError('El rubro debe ser texto.')
+    if not isinstance(profile.get('completos',[]),list) or any(not isinstance(v,str) for v in profile.get('completos',[])):
+        raise ValueError('Los datos completos deben ser una lista de textos.')
     profile['estado']='propuesta'
     return profile
 

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NexoCost · Identidad visual</title>
+  <link rel="stylesheet" href="paleta.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 3rem 1.25rem; color: var(--nexocost-azul); background: var(--nexocost-blanco); font: 1rem/1.6 var(--nexocost-font-body); }
+    main { max-width: 68rem; margin: auto; }
+    h1, h2, h3 { font-family: var(--nexocost-font-display); line-height: 1.15; }
+    h1 { font-size: clamp(2rem, 5vw, 3.4rem); margin: 0; }
+    h2 { font-size: 1.7rem; margin-top: 2.5rem; }
+    .eyebrow { color: var(--nexocost-turquesa); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .hero { display: flex; align-items: center; gap: clamp(1.5rem, 5vw, 4rem); background: var(--nexocost-fondo); border-radius: 1.25rem; padding: clamp(1.5rem, 5vw, 3.5rem); margin: 2rem 0; }
+    .logo-mark { width: min(28%, 12rem); min-width: 6.5rem; height: auto; flex: 0 0 auto; }
+    .wordmark { font: 750 clamp(2.4rem, 6vw, 4.6rem)/1 var(--nexocost-font-display); letter-spacing: -.05em; }
+    .descriptor { color: var(--nexocost-gris); font-weight: 600; margin: .75rem 0 0; }
+    .tagline { font-size: 1.2rem; color: var(--nexocost-gris); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+    .card { padding: 1.4rem; border: 1px solid #dfe7eb; border-radius: 1rem; background: #fff; }
+    .card h3 { margin-top: 0; }
+    .swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+    .swatch { min-height: 6.5rem; display: flex; flex-direction: column; justify-content: end; gap: .2rem; padding: .8rem; border-radius: .8rem; color: #fff; font-size: .85rem; }
+    .swatch.light { color: var(--nexocost-azul); }
+    @media (max-width: 560px) { .hero { align-items: flex-start; flex-direction: column; } .logo-mark { width: 8rem; } }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">Identidad visual</p>
+    <h1>NexoCost</h1>
+    <p class="tagline">Un sistema de costos que conecta los datos de las empresas, microempresas y emprendedores con mejores decisiones.</p>
+    <section class="hero" aria-label="Logotipo principal de NexoCost">
+      <svg class="logo-mark" viewBox="0 0 300 300" role="img" aria-label="Isotipo NexoCost: una N construida con nodos conectados">
+        <path d="M62 62V238" fill="none" stroke="var(--nexocost-azul)" stroke-width="24"/>
+        <path d="M238 62V238" fill="none" stroke="var(--nexocost-turquesa)" stroke-width="24"/>
+        <path d="M62 62L150 150" fill="none" stroke="var(--nexocost-azul)" stroke-width="24"/>
+        <path d="M150 150L238 238" fill="none" stroke="var(--nexocost-turquesa)" stroke-width="24"/>
+        <circle cx="62" cy="62" r="34" fill="var(--nexocost-azul)"/><circle cx="62" cy="62" r="15" fill="var(--nexocost-blanco)"/>
+        <circle cx="62" cy="238" r="34" fill="var(--nexocost-turquesa)"/><circle cx="62" cy="238" r="15" fill="var(--nexocost-blanco)"/>
+        <circle cx="238" cy="62" r="34" fill="var(--nexocost-turquesa)"/><circle cx="238" cy="62" r="15" fill="var(--nexocost-blanco)"/>
+        <circle cx="238" cy="238" r="34" fill="var(--nexocost-azul)"/><circle cx="238" cy="238" r="15" fill="var(--nexocost-blanco)"/>
+      </svg>
+      <div>
+        <div class="wordmark">NexoCost</div>
+        <p class="descriptor">Sistema de costos para mejores decisiones</p>
+      </div>
+    </section>
+    <section>
+      <h2>Qué representa la marca</h2>
+      <div class="grid">
+        <article class="card"><h3>Conexión</h3><p>La “N” se construye con nodos unidos: representa el vínculo entre los datos de costos y las decisiones.</p></article>
+        <article class="card"><h3>Claridad</h3><p>El azul aporta confianza y estructura; el turquesa destaca conexiones y puntos clave.</p></article>
+        <article class="card"><h3>Para quién</h3><p>Empresas, microempresas y emprendedores que quieren decidir mejor usando la información que ya tienen.</p></article>
+      </div>
+    </section>
+    <section>
+      <h2>Paleta de marca</h2>
+      <div class="swatches">
+        <div class="swatch" style="background:#082858">Azul Nexo <span>#082858</span></div>
+        <div class="swatch" style="background:#00A889">Turquesa Nexo <span>#00A889</span></div>
+        <div class="swatch light" style="background:#EAF8F5">Turquesa claro <span>#EAF8F5</span></div>
+        <div class="swatch" style="background:#5B6878">Gris pizarra <span>#5B6878</span></div>
+      </div>
+    </section>
+    <p class="descriptor">Tagline propuesto: “Costos claros. Mejores decisiones.”</p>
+  </main>
+</body>
+</html>

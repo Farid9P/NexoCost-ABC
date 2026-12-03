@@ -84,9 +84,8 @@ KARDEX_COLUMNS = [
 DETAIL_MODULES = {"proceso1", "proceso2_produccion", "proceso2_soporte", "hoja", "estado"}
 
 
-class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
+class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
     def __init__(self, db_path: str | Path = DEFAULT_DB_PATH):
-        super().__init__()
         self.title(APP_TITLE)
         self.geometry("1280x780")
         self.minsize(1080, 680)
@@ -2009,6 +2008,18 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
             (messagebox.showinfo if all(item['ok'] for item in result) else messagebox.showwarning)("Pruebas", summary)
         except Exception as exc:
             messagebox.showerror("Pruebas", str(exc))
+
+
+class CostosABCApp(CostosABCWindow, tk.Tk):
+    def __init__(self, db_path=DEFAULT_DB_PATH):
+        tk.Tk.__init__(self)
+        CostosABCWindow.__init__(self, db_path)
+
+
+class CostosABCSession(CostosABCWindow, tk.Toplevel):
+    def __init__(self, parent, db_path):
+        tk.Toplevel.__init__(self, parent)
+        CostosABCWindow.__init__(self, db_path)
 
 
 def run_app() -> None:

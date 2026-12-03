@@ -81,7 +81,10 @@ class FlujoPeriodosMixin:
     # ------------------------------------------------------------------ archivos
     def choose_excel(self) -> None:
         rutas = filedialog.askopenfilenames(title="Seleccionar Excel maestros (uno por mes)",
-                                            filetypes=[("Excel", "*.xlsx"), ("Todos", "*.*")])
+                                            filetypes=[("Excel", "*.xlsx"), ("Todos", "*.*")], parent=self)
+        self.set_excel_paths(rutas)
+
+    def set_excel_paths(self, rutas) -> None:
         if not rutas:
             return
         self.archivos_excel = list(rutas)
