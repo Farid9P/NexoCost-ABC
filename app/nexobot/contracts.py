@@ -35,27 +35,32 @@ def source_suggestions(entries, source):
     from .source_profile import BRANCHES, REQUIRED, excluded_sheet
     if not isinstance(entries,list) or len(entries)>20:
         raise ValueError('La interpretación de tablas no tiene el formato esperado.')
-    pending={sheet['hoja'] for sheet in source['hojas'] if not sheet.get('tipo_lectura')
-             and not excluded_sheet(sheet['hoja'])}
+    sheets={sheet['hoja']:sheet for sheet in source['hojas'] if not excluded_sheet(sheet['hoja'])}
     output={}
     for entry in entries:
         if not isinstance(entry,dict):
             continue
         title,kind=entry.get('hoja'),entry.get('tipo')
         header,columns=entry.get('fila_encabezados'),entry.get('columnas')
-        if not isinstance(title,str) or title not in pending or not isinstance(kind,str) or kind not in BRANCHES:
+        if not isinstance(title,str) or title not in sheets or not isinstance(kind,str) or kind not in BRANCHES:
             continue
         if type(header) is not int or not 1<=header<=50 or not isinstance(columns,list):
             continue
+        sheet=sheets[title]
+        if sheet.get('tipo_lectura') and (
+                sheet['tipo_lectura']!=kind or sheet.get('fila_encabezados')!=header):
+            continue
+        known=sheet.get('columnas_leidas',{})
         allowed={field for field in BRANCHES[kind]}
         inferred={}
         for item in columns:
             if not isinstance(item,dict):
                 continue
             field,col=item.get('campo'),item.get('columna')
-            if isinstance(field,str) and field in allowed and type(col) is int and 1<=col<=100:
+            if (isinstance(field,str) and field in allowed and field not in known and
+                    type(col) is int and 1<=col<=100 and col-1 not in known.values()):
                 inferred[field]=col-1
-        if set(REQUIRED[kind])<=inferred.keys() and len(inferred)==len(set(inferred.values())):
+        if inferred and set(REQUIRED[kind])<=(known.keys()|inferred.keys()) and len(inferred)==len(set(inferred.values())):
             output[title]={'tipo':kind,'fila_encabezados':header,'columnas':inferred}
     return output
 

@@ -194,6 +194,12 @@ def leer_periodo_excel(excel_path: str | Path) -> dict:
 
     wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
     try:
+        from .nexobot.classic import is_template, read_period
+        if is_template(wb.sheetnames):
+            periodo = read_period(wb)
+            if periodo["tipo_periodo"] == "Mensual":
+                periodo["anio"], periodo["mes"] = _mes_del_periodo(periodo)
+            return periodo
         if "Periodo" not in wb.sheetnames:
             raise ValueError(f"{Path(excel_path).name}: no tiene hoja Periodo.")
         filas = [r for r in wb["Periodo"].iter_rows(values_only=True)]

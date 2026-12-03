@@ -71,11 +71,18 @@ def compact_context(account, state, purpose, question=''):
         context['catalogo_tablas']={kind:list(fields) for kind,fields in BRANCHES.items()}
         context['hechos_excel']={key:profile[key] for key in
             ('empresa','rubro','sistema_actual','moneda','periodos','objetos','pendientes','conflictos','evidencias') if key in profile}
+        for key,value in context['hechos_excel'].items():
+            if isinstance(value,list):
+                context['hechos_excel'][key]=value[:24]
     for key in ('perfil_confirmado', 'modelo', 'error_validacion'):
         source = {'modelo': 'model', 'error_validacion': 'ultimo_error'}.get(key, key)
         if state.get(source):
-            context[key] = ({k:v for k,v in state[source].items() if k not in ('datos_fuente','sugerencias_ia')}
-                            if key=='perfil_confirmado' else state[source])
+            if key=='perfil_confirmado':
+                context[key]={k:(v[:24] if isinstance(v,list) else v)
+                              for k,v in state[source].items() if k in
+                              ('empresa','rubro','moneda','periodos','objetos','pendientes','evidencias')}
+            else:
+                context[key]=state[source]
     if state.get('model') and state['fase'] in ('plantilla_preparando','plantilla_revision','plantilla','listo'):
         context['modelo_confirmado']=True
     if state.get('ruta_seleccionada'):
@@ -112,26 +119,38 @@ def compact_context(account, state, purpose, question=''):
 def compact_source(source,question=''):
     sheets=source['hojas']
     query=normalized(question)
-    if query:
-        def mentioned(sheet):
-            label=normalized(sheet['hoja'])
-            return len(label)>=4 and f' {label} ' in f' {query} '
-        sheets=sorted(sheets,key=lambda sheet:not mentioned(sheet))
-    # Distribuye la muestra entre hojas para que una tabla ancha no desplace el resto.
-    rows_per_sheet=max(1,min(8,110//max(1,len(sheets))))
+    def priority(sheet):
+        label=normalized(sheet['hoja'])
+        mentioned=len(label)>=4 and f' {label} ' in f' {query} '
+        return (not mentioned,bool(sheet.get('tipo_lectura')))
+    sheets=sorted(sheets,key=priority)
+    def sample_cell(cell,sheet):
+        value=cell['valor'][:90]
+        column=''.join(c for c in cell['celda'] if c.isalpha())
+        index=0
+        for char in column:
+            index=index*26+ord(char)-ord('A')+1
+        label=normalized(sheet.get('encabezados_por_columna',{}).get(str(index),''))
+        if set(label.split()) & {'ruc','dni','documento','contrasena','correo','telefono','direccion','password','token','secreto'} or (
+                re.search(r'\S+@\S+\.\S+|\b\d{8,19}\b',value)):
+            value='Dato omitido'
+        return {'celda':cell['celda'],'valor':value}
+
     summary=[]
-    for sheet in sheets[:35]:
-        sample=sheet['muestra'][:rows_per_sheet]
+    for sheet in sheets[:16]:
+        records=sheet.get('muestra_semantica') or sheet['muestra']
+        row_limit=4 if not priority(sheet)[0] or not sheet.get('tipo_lectura') else 2
+        middle=records[len(records)//2] if records else []
+        sample=[*records[:row_limit-1],middle] if records else []
+        if row_limit==4 and len(records)>=5:
+            sample[-1]=records[-1]
         summary.append({
             'hoja':sheet['hoja'],'filas':sheet['filas'],'tipo_lectura':sheet.get('tipo_lectura',''),
-            'encabezados':[h[:72] for h in sheet.get('encabezados',[])[:24]],
-            'muestra':[[{'celda':cell['celda'],'valor':cell['valor'][:110]} for cell in row[:12]] for row in sample],
-            'perfil_columnas':[
-                {'columna':item['columna'][:72],'valores_distintos':[v[:90] for v in item['valores_distintos'][:8]]}
-                for item in sheet['perfil_columnas'][:5]
-            ],
-            'notas_pendientes':[[{'celda':cell['celda'],'valor':cell['valor'][:160]} for cell in row[:5]]
-                                for row in sheet['notas_pendientes'][:3]],
+            'fila_encabezados':sheet.get('fila_encabezados'),
+            'encabezados_por_columna':{k:v[:60] for k,v in sheet.get('encabezados_por_columna',{}).items()},
+            'columnas_leidas':{campo:col+1 for campo,col in sheet.get('columnas_leidas',{}).items()},
+            'encabezados':[h[:60] for h in sheet.get('encabezados',[])[:24]],
+            'muestra':[[sample_cell(cell,sheet) for cell in row[:12]] for row in sample],
             'muestra_parcial':sheet['filas']>len(sample) or any(len(row)>12 for row in sample),
             'campos_sin_valor':sheet.get('campos_sin_valor',[])[:12],
         })

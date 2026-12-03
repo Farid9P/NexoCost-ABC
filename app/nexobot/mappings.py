@@ -70,9 +70,12 @@ def apply(workbook,rows,*,references=()):
         ws.cell(matches[0],headers.index(entry['campo'])+1).value=float(number(entry['valor'],'Dato confirmado'))
     if rows or references:
         ws=workbook.create_sheet('Procedencia')
-        keys=('tabla','elemento','campo','valor','archivo','hoja','celda','sha256','estado','origen','criterio')
+        keys=('tabla','elemento','campo','valor','archivo','hoja','celda','sha256','estado','tipo','origen','criterio')
         ws.append(keys)
-        for entry in (*rows,*references):ws.append([entry.get(k) for k in keys])
+        for entry in (*rows,*references):
+            kind=entry.get('tipo') or ('calculado' if entry.get('criterio','Valor fuente')!='Valor fuente' else 'original')
+            record={**entry,'tipo':kind}
+            ws.append([record.get(k) for k in keys])
         for row in ws:
             for c in row:
                 if c.data_type=='f':c.data_type='s'

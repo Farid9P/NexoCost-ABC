@@ -11,7 +11,8 @@ import openpyxl
 from ..nexobot.accounts import Accounts, read_state, save_state, migrate_legacy
 from ..nexobot.client import Client
 from ..nexobot.model import validate_model
-from ..nexobot.sources import inspect_workbook
+from ..nexobot.source_profile import READING_VERSION
+from ..nexobot.sources import cached_interpretation, inspect_workbook, remember_interpretation
 from ..nexobot.requests import Requests, measure
 from ..nexobot.conversation import affirmative, clean_options, compact_context, fresh_state, normalized, selected_option
 from ..nexobot.templates import generate, load_and_calculate
@@ -284,6 +285,10 @@ class NexoApp(BaseWindow):
                 self.persist()
                 self.review_template(paths[0],review,data,calculate=calculate)
                 return
+            if kind!='clásico' and previous.get('fuentes') and (
+                    value[0]['sha256']==previous['fuentes'][-1]['sha256']):
+                self.append('NexoBot','Este Excel es la fuente del costeo abierto. Se conservan el periodo, el modelo y los supuestos.')
+                return
             self.state_data=fresh_state(previous,same_costing=True)
             self.state_data['mensajes']=previous['mensajes']
             self.state_data['context_start']=len(previous['mensajes'])
@@ -361,7 +366,8 @@ class NexoApp(BaseWindow):
                 digest=sha256(data).hexdigest()
                 values_book=openpyxl.load_workbook(BytesIO(data),read_only=True,data_only=True)
                 try:
-                    source=inspect_workbook(values_book,path.name,digest,request.check)
+                    source=inspect_workbook(values_book,path.name,digest,request.check,
+                                            suggestions=cached_interpretation(folder,digest))
                 finally:
                     values_book.close()
                 profile=guided.read_intake(None,book=book) if kind=='ficha' else None
@@ -393,6 +399,10 @@ class NexoApp(BaseWindow):
                  f'Actividad o rubro del Excel: {profile.get("rubro") or "Sin dato confirmado"}\n'
                  +profile_text(profile)+'\n\nDatos informados\n'
                  +('\n'.join('• '+item for item in completed) or 'Por precisar'))
+        diagnostics=profile.get('diagnostico_lectura',[])
+        if diagnostics:
+            message+='\n\nRevisión de estructura\n'+'\n'.join('• '+item for item in diagnostics[:6])
+            message+='\nUse la interpretación adicional o indique la hoja que necesita revisar.'
         if profile.get('conflictos'):
             message+='\n\nDatos contradictorios\n'+'\n'.join('• '+item for item in profile['conflictos'])
         company=profile.get('empresa')
@@ -465,6 +475,10 @@ class NexoApp(BaseWindow):
     def interpret_sources(self):
         if not self.state_data['fuentes']:
             raise ValueError('Adjunte una ficha o fuente de Excel primero.')
+        source=self.state_data['fuentes'][-1]
+        if source.get('interpretacion_aplicada'):
+            self.append('NexoBot','La interpretación guardada para este Excel ya está aplicada. Si queda una hoja ambigua, indique su nombre para revisar solo esa parte.')
+            return
         self.send(question_override='Interprete las hojas del Excel activo. Identifique rubro, periodo, moneda, objetos y pendientes, distinguiendo los datos verificados de la información que falta por confirmar.',
                   purpose='perfil')
 
@@ -611,14 +625,15 @@ class NexoApp(BaseWindow):
         self.state_data['ruta_seleccionada']=route
         profile=self.template_profile()
         source=self.state_data.get('fuentes',[None])[-1] if self.state_data.get('fuentes') else None
-        if source and profile.get('version_lectura',0)<4 and profile.get('datos_fuente'):
+        if source and profile.get('version_lectura',0)<READING_VERSION and profile.get('datos_fuente'):
             saved=self.folder/'fuentes'/(source['sha256']+'.xlsx')
             if saved.is_file():
                 data=saved.read_bytes()
                 if sha256(data).hexdigest()==source['sha256']:
                     book=openpyxl.load_workbook(BytesIO(data),read_only=True,data_only=True)
                     try:
-                        refreshed=inspect_workbook(book,source['archivo'],source['sha256'])['perfil_local']
+                        refreshed=inspect_workbook(book,source['archivo'],source['sha256'],
+                                                  suggestions=cached_interpretation(self.folder,source['sha256']))['perfil_local']
                     finally:
                         book.close()
                     profile={**refreshed,**{k:profile[k] for k in (
@@ -753,7 +768,7 @@ class NexoApp(BaseWindow):
             result=client.ask(question,context,[image] if image else [],web,
                               request_state=request,on_partial=publish,purpose=purpose)
             request.check()
-            revised=None
+            revised=source_update=None
             if purpose=='perfil' and result.get('perfil_json') and state.get('perfil_propuesto'):
                 from ..nexobot.contracts import merge_profile_advice
                 revised,valid=merge_profile_advice(state['perfil_propuesto'],result['perfil_json'])
@@ -767,26 +782,24 @@ class NexoApp(BaseWindow):
                     raw=(folder/'fuentes'/(source['sha256']+'.xlsx')).read_bytes()
                     if sha256(raw).hexdigest()!=source['sha256']:
                         raise ValueError('El Excel fuente cambió. Adjunte el archivo de nuevo.')
+                    prior=source.get('interpretacion_aplicada',{})
+                    combined=dict(prior)
+                    for title,interpretation in interpretations.items():
+                        previous=prior.get(title,{})
+                        combined[title]={**interpretation,'columnas':{
+                            **previous.get('columnas',{}),**interpretation['columnas']}}
                     with BytesIO(raw) as stream:
                         book=openpyxl.load_workbook(stream,read_only=True,data_only=True)
                         try:
-                            interpreted=inspect_workbook(book,source['archivo'],source['sha256'],request.check,
-                                                         suggestions=interpretations)['perfil_local']
+                            source_update=inspect_workbook(book,source['archivo'],source['sha256'],request.check,
+                                                          suggestions=combined)
                         finally:
                             book.close()
+                    interpreted=source_update.pop('perfil_local')
                     base=state.get('perfil_propuesto',{})
-                    merged={**base.get('datos_fuente',{})}
-                    for kind,records in interpreted['datos_fuente'].items():
-                        if kind not in merged:
-                            merged[kind]=records
-                    updated={**base,'datos_fuente':merged}
-                    for key in ('empresa','rubro','sistema_actual','moneda','periodos','objetos'):
-                        if not base.get(key):
-                            updated[key]=interpreted[key]
-                    updated['completos']=list(dict.fromkeys([*base.get('completos',[]),*interpreted['completos']]))
-                    updated['evidencias']=list(dict.fromkeys([*base.get('evidencias',[]),*interpreted['evidencias']]))
-                    updated['pendientes']=[label for label in base.get('pendientes',[]) if label in interpreted['pendientes']]
-                    revised={**(revised or {}),**updated}
+                    revised={**interpreted,**{k:base[k] for k in ('empresa','rubro','sistema_actual','moneda')
+                                               if base.get(k) and base[k]!='desconocido'},
+                             'sugerencias_ia':(revised or {}).get('sugerencias_ia',{})}
             model=json.loads(result['modelo_json']) if result.get('modelo_json') and purpose=='modelo' and state.get('datos_confirmados') and model_editable else None
             if model:
                 validate_model(model)
@@ -799,10 +812,10 @@ class NexoApp(BaseWindow):
             if scenario_requested and result.get('escenario_json'):
                 from ..nexobot.scenarios import validate
                 proposal=validate(json.loads(result['escenario_json']))
-            return result,model,rows,revised,proposal
+            return result,model,rows,revised,proposal,source_update
 
         def done(payload):
-            answer,model,rows,revised,proposal=payload
+            answer,model,rows,revised,proposal,source_update=payload
             reply=answer['respuesta'].strip()
             pending='\n'.join('• Pendiente: '+p for p in answer.get('pendientes',[]) if isinstance(p,str))
             if pending:
@@ -827,6 +840,9 @@ class NexoApp(BaseWindow):
             if proposal:
                 self.state_data['escenario_propuesto']=proposal
                 self.append('Aplicación','Hay un escenario propuesto. Revise sus supuestos y confirme con Revisar escenario propuesto. Su impacto todavía no se ha calculado.')
+            if source_update and source_update['interpretacion_aplicada']:
+                remember_interpretation(folder,source_update['sha256'],source_update['interpretacion_aplicada'])
+                self.state_data['fuentes']=[source_update]
             if revised:
                 self.state_data['perfil_propuesto']=revised
                 if not self.state_data.get('datos_confirmados'):
@@ -1034,14 +1050,15 @@ class NexoApp(BaseWindow):
 
         def worker(request,publish):
             context=profile
-            if cached and profile.get('version_lectura',0)<4:
+            if cached and profile.get('version_lectura',0)<READING_VERSION:
                 candidate=folder/'fuentes'/(cached['sha256']+'.xlsx')
                 if candidate.exists():
                     data=candidate.read_bytes()
                     if sha256(data).hexdigest()==cached['sha256']:
                         book=openpyxl.load_workbook(BytesIO(data),read_only=True,data_only=True)
                         try:
-                            upgraded=inspect_workbook(book,cached['archivo'],cached['sha256'],request.check)['perfil_local']
+                            upgraded=inspect_workbook(book,cached['archivo'],cached['sha256'],request.check,
+                                                       suggestions=cached_interpretation(folder,cached['sha256']))['perfil_local']
                             context={**context,'datos_fuente':upgraded['datos_fuente'],'archivo_fuente':cached['archivo'],
                                      'cobertura_periodos':upgraded['cobertura_periodos'],'notas_fuente':upgraded['notas_fuente']}
                         finally:
@@ -1217,6 +1234,9 @@ class NexoApp(BaseWindow):
         if self.state_data['fase']!='listo':raise ValueError('Guarde primero la plantilla confirmada.')
         self.tabs.select(self.work)
         self.legacy()
+        if path:=self.state_data.get('plantilla'):
+            self.classic.show_home_screen()
+            self.classic.set_excel_paths((path,))
 
     def choose_template(self):
         self.guard(self.calculate,replace=True)
@@ -1622,7 +1642,7 @@ class NexoApp(BaseWindow):
             directory=self.folder/'frenosa'
             migrated=directory/'migrado'/'modelo1.sqlite'
             db=migrated if migrated.exists() else directory/'modelo1.sqlite'
-            classic=CostosABCSession(self,db)
+            classic=CostosABCSession(self,db,nexi_account=self.account['id'])
             classic.nombre_registrado=self.account['nombre']
             classic.title(f'Sistema ABC · {self.account["empresa"]}')
             classic.protocol('WM_DELETE_WINDOW',self.close_session)

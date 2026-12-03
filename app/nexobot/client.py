@@ -175,7 +175,8 @@ class Client:
                 instructions += (
                     ' Limítate a interpretar la fuente activa. perfil_json es un objeto o null; evidencias es una lista de referencias '
                     'reales de hoja y celda. Distingue hechos y sugerencias. No reemplaces datos verificados ni propongas rutas en esta operación. '
-                    'tablas_fuente asigna exclusivamente encabezados visibles y ambiguos de hojas sin tipo_lectura. '
+                    'tablas_fuente asigna encabezados visibles cuya función falta en columnas_leidas. '
+                    'Si tipo_lectura está informado, conserva ese tipo, la fila de encabezados y los campos ya leídos. '
                     'Identifica hoja, tipo del catálogo, fila y columnas físicas (A=1). La aplicación relee las celdas. '
                     'Omite las tablas si son una vista alternativa, una nota, o si su función no es verificable. '
                     'Compras, producción, ventas y depreciación son conceptos distintos.'

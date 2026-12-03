@@ -1,7 +1,7 @@
 """Extrae datos de costeo con procedencia, a partir de encabezados reconocidos."""
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import re
 
 from openpyxl.utils import get_column_letter
@@ -74,24 +74,52 @@ ALIASES = {
     'fecha': 'fecha|fecha de compra',
     'gasto': 'gasto|tipo de gasto|concepto|partida',
 }
+EXTRA_ALIASES = {
+    'empresa':'entidad|organizacion|nombre legal|business name|legal name',
+    'rubro':'linea de negocio|sector economico|actividad de negocio|business activity|industry',
+    'moneda':'codigo moneda|moneda de registro|currency code',
+    'periodo':'mes imputado|mes de imputacion|periodo de imputacion|periodo devengado|mes contable|fecha contable|accounting period',
+    'anio':'ejercicio|ejercicio fiscal|fiscal year',
+    'objeto':'clave producto|clave servicio|codigo servicio|codigo objeto|referencia producto|id producto|item code|cost object',
+    'tipo_objeto':'clase de objeto|tipo de producto',
+    'nombre':'denominacion|denominacion comercial|etiqueta|nombre descriptivo|description',
+    'actividad':'id proceso|codigo de proceso|clave actividad|fase operativa|codigo operacion|process id',
+    'centro':'id centro|centro operativo|centro de responsabilidad|centro emisor|cost center',
+    'recurso':'clave recurso|codigo de recurso|partida de coste|id de recurso|cost element|resource id',
+    'importe':'monto devengado|coste total|importe contabilizado|valor imputado|monto de coste|amount',
+    'horas':'horas imputadas|horas aplicadas|horas registradas|tiempo de operacion h|hours',
+    'cantidad':'produccion del periodo|cantidad fabricada|unidades elaboradas|volumen de servicios|units produced',
+    'precio':'valor unitario|tarifa unitaria|unit cost',
+    'ventas':'facturacion neta|ingreso neto|ventas sin impuestos|net sales',
+    'unidades_vendidas':'volumen facturado|unidades despachadas en venta|units sold',
+    'inicio':'existencias iniciales valorizadas|valor existencias iniciales|opening inventory value',
+    'cierre':'existencias finales valorizadas|valor existencias finales|closing inventory value',
+    'compra':'compras netas|valor de las compras|net purchases',
+    'gasto':'categoria gasto|clase de gasto|operating expense',
+    'proporcion':'participacion porcentual|peso relativo|allocation percentage',
+    'nivel':'granularidad|nivel contable|detalle disponible|grain',
+    'unidad':'unidad|unidad de medida|u m|um|unit|unit of measure',
+}
+for key,extra in EXTRA_ALIASES.items():
+    ALIASES[key]='|'.join(filter(None,(ALIASES.get(key),extra)))
 ALIASES = {key: set(text.split('|')) for key, text in ALIASES.items()}
 META = ('empresa','rubro','sistema_actual','moneda','periodo','anio','mes','cobertura')
 BRANCHES = {
     'objetos': ('objeto','tipo_objeto','nombre','periodo','cantidad','moneda','costo_ventas',
-                'unidades_vendidas','stock_unidades','stock_valor','distancia','duracion','tipo','nivel'),
+                'unidades_vendidas','stock_unidades','stock_valor','distancia','duracion','tipo','nivel','unidad'),
     'actividades': ('actividad','nombre','centro','periodo','base','tipo'),
     'centros': ('centro','tipo_centro','periodo','horas','area','trabajadores'),
-    'recursos': ('recurso','nombre','importe','cantidad','precio','base','periodo','moneda','escenario','actividad','destino','tipo','nota'),
+    'recursos': ('recurso','nombre','importe','cantidad','precio','base','periodo','moneda','escenario','actividad','destino','tipo','nota','unidad','registro'),
     'departamentos': ('departamento','horas','area','trabajadores','periodo'),
     'reparto': ('recurso','produccion','periodo','escenario'),
     'horas_oc': ('objeto','centro','actividad','horas','periodo','cobertura'),
     'ventas': ('objeto','cantidad','ventas','valor_venta','periodo','moneda','escenario','costo_ventas','semana',
                'unidades_vendidas','stock_unidades','stock_valor'),
-    'materiales': ('objeto','material','cantidad','precio','periodo','moneda','escenario'),
+    'materiales': ('objeto','material','cantidad','precio','periodo','moneda','escenario','unidad'),
     'tiempos': ('objeto','registro','cargo','horas','precio','periodo','escenario'),
     'bases': ('etapa','base','periodo','participantes','hoja_base'),
     'gastos': ('gasto','importe','periodo','moneda','escenario'),
-    'compras': ('recurso','tipo','cantidad_compra','precio','compra','periodo','moneda'),
+    'compras': ('recurso','tipo','cantidad_compra','precio','compra','periodo','moneda','unidad'),
     'personal': ('cargo','sueldo','personas','cantidad','tipo','destino','actividad','vigencia','periodo','moneda','nota'),
     'personal_reparto': ('cargo','destino','sueldo_asignado','actividad','vigencia','periodo','moneda'),
     'cargas': ('cargo','concepto','importe','actividad','destino','periodo','moneda'),
@@ -130,13 +158,14 @@ MONTHS = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre n
 
 HEADER_SIGNATURES = (
     ('recurso_ac', ('recurso','actividad','proporcion')),
+    ('recurso_ac', ('recurso','actividad','horas')),
     ('viajes', ('objeto','viajes')),
     ('saldos_comerciales', ('objeto','inicio','cierre')),
-    ('bases_recurso', ('recurso','base')),
 
     ('horas_oc', ('objeto','actividad','horas')),
     ('horas_oc', ('objeto','centro','horas')),
     ('ventas', ('objeto','ventas')),
+    ('ventas', ('objeto','unidades_vendidas')),
     ('ventas', ('objeto','valor_venta','cantidad')),
     ('compras', ('recurso','compra')),
     ('personal_reparto', ('cargo','destino','sueldo_asignado')),
@@ -145,16 +174,25 @@ HEADER_SIGNATURES = (
     ('activos', ('activo','valor_activo')),
     ('activos', ('activo','depreciacion')),
     ('recursos', ('recurso','importe')),
+    ('recursos', ('recurso','cantidad','precio')),
+    ('bases_recurso', ('recurso','base')),
+    ('centros', ('centro','tipo_centro')),
+    ('departamentos', ('departamento','area')),
+    ('gastos', ('gasto','importe','periodo')),
     ('actividades', ('actividad','nombre')),
     ('materiales', ('objeto','material','cantidad','precio')),
     ('objetos', ('objeto','tipo_objeto')),
+    ('objetos', ('objeto','cantidad')),
+    ('objetos', ('objeto','nivel')),
+    ('objetos', ('objeto','nombre')),
+    ('meta', ('empresa','moneda')),
 )
 
 
 def excluded_sheet(title):
     words = normalized(title)
     return any(mark in words for mark in ('alternativ','referencia','agregado','lectura','pendientes',
-                                          'inventarios','perdidas','supuestos','procedencia'))
+                                          'perdidas','supuestos','procedencia'))
 
 
 def selected_periods(profile):
@@ -193,17 +231,36 @@ def period_key(value, year=None, month=None):
     if isinstance(value,date):
         return value.strftime('%Y-%m')
     text=str(value or '').strip()
-    matched=re.fullmatch(r'(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?',text)
-    if matched and 1<=int(matched[2])<=12:
-        return f'{matched[1]}-{int(matched[2]):02}'
+    iso=re.fullmatch(r'([12]\d{3})[-/.](\d{1,2})(?:[-/.](\d{1,2})(?:[T ][0-9:.+-]+)?)?',text)
+    day_first=re.fullmatch(r'(\d{1,2})[-/.](\d{1,2})[-/.]([12]\d{3})',text)
+    month_first=re.fullmatch(r'(\d{1,2})[-/.]([12]\d{3})',text)
+    short_iso=re.fullmatch(r'([12]\d{3})(\d{2})',text)
+    if iso or day_first or month_first or short_iso:
+        if iso:
+            y,m,d=iso.groups(default='1')
+        elif day_first:
+            d,m,y=day_first.groups()
+        elif month_first:
+            m,y=month_first.groups()
+            d=1
+        else:
+            y,m=short_iso.groups()
+            d=1
+        try:
+            return date(int(y),int(m),int(d)).strftime('%Y-%m')
+        except ValueError:
+            return ''
     words=normalized(text)
-    name=next((i for i,label in enumerate(MONTHS,1) if label in words.split()),None)
+    named={label:i for i,label in enumerate(MONTHS,1)}
+    named.update({label[:3]:i for i,label in enumerate(MONTHS,1)})
+    named.update(setiembre=9, set=9)
+    name=next((named[token] for token in words.split() if token in named),None)
     found_year=re.search(r'\b(?:19|20)\d{2}\b',words)
     year=found_year[0] if found_year else str(year or '')
     try:
         month_number=name or int(month or 0)
     except (ValueError,TypeError):
-        month_number=0
+        month_number=named.get(normalized(month or ''),0)
     if re.fullmatch(r'(?:19|20)\d{2}',year):
         return f'{year}-{month_number:02}' if 1<=month_number<=12 else year
     return ''
@@ -290,6 +347,36 @@ def is_data(value):
     return bool(text) and text.split()[0] not in ('total','totales','subtotal','subtotales','resumen')
 
 
+READING_VERSION = 5
+CURRENCY_SUFFIXES = {'pen','usd','eur','clp','cop','mxn','ars','soles','s'}
+NUMERIC_FIELDS = {'importe','cantidad','precio','ventas','valor_venta','horas','trabajadores','area',
+                  'produccion','unidades_vendidas','stock_unidades','stock_valor','compra','cantidad_compra',
+                  'personas','sueldo','sueldo_asignado','valor_activo','vida','tasa','depreciacion','proporcion',
+                  'viajes','distancia','duracion','inicio','cierre','costo_ventas'}
+IDENTIFIER_FIELDS = {'objeto','recurso','actividad','centro','departamento','registro','cargo','activo'}
+MONEY_FIELDS = {'importe','precio','ventas','valor_venta','produccion','stock_valor','compra',
+                'sueldo','sueldo_asignado','valor_activo','depreciacion','inicio','cierre','costo_ventas'}
+
+
+def header_forms(value):
+    label=normalized(re.sub(r'(?<=[a-záéíóú])(?=[A-Z])',' ',cell_text(value)))
+    words=label.split()
+    if len(words)>1 and words[-1] in CURRENCY_SUFFIXES:
+        return (label,' '.join(words[:-1]))
+    return (label,)
+
+
+def row_values_key(row):
+    def value(field,item):
+        content=item['valor']
+        if field in NUMERIC_FIELDS and (converted:=numeric(content)) is not None:
+            return str(converted.normalize())
+        return str(content).strip()
+    return tuple(sorted((field,value(field,item)) for field,item in row.items()
+                        if field not in ('nota','anio','mes')))
+
+
+
 class ProfileReader:
     def __init__(self, filename, suggestions=None):
         self.filename=filename
@@ -304,6 +391,8 @@ class ProfileReader:
         self.title=title
         self.current=sheet_kind(title)
         self.columns={}
+        self.header_row=None
+        self.applied_suggestion=None
         self.headers=()
         self.vertical=False
         self.suggestion=self.suggestions.get(title) if not excluded_sheet(title) else None
@@ -317,24 +406,42 @@ class ProfileReader:
 
     def detect_columns(self, labels):
         fields = set(META).union(*BRANCHES.values())
-        matches = {key: next((i for i, label in enumerate(labels) if label in ALIASES[key]), None)
-                   for key in fields}
-        matches = {key: index for key, index in matches.items() if index is not None}
-        if not self.current and not excluded_sheet(self.title):
-            for kind, signatures in HEADER_SIGNATURES:
-                if all(field in matches for field in signatures):
-                    self.current = kind
-                    break
-        if self.current=='compras' and 'objeto' in matches and 'recurso' not in matches:
-            self.current='compras_objeto'
+        matches = {}
+        for key in fields:
+            col=next((i for i, forms in enumerate(labels) if forms[0] in ALIASES[key]),None)
+            if col is None:
+                col=next((i for i,forms in enumerate(labels) if any(form in ALIASES[key] for form in forms[1:])),None)
+            if col is not None:
+                matches[key]=col
+        declared=self.current or sheet_kind(self.title)
+        if declared=='compras' and 'objeto' in matches and 'recurso' not in matches:
+            declared='compras_objeto'
             if 'compra' in matches and 'importe' not in matches:
                 matches['importe']=matches['compra']
-        if self.current=='bases_recurso' and {'recurso','actividad'}<=matches.keys():
-            self.current='recurso_ac'
-        if not self.current:
-            return {}
-        fields = META if self.current == 'meta' else (*BRANCHES.get(self.current, ()), 'anio', 'mes')
-        return {field: matches[field] for field in fields if field in matches}
+        if declared=='bases_recurso' and {'recurso','actividad'}<=matches.keys():
+            declared='recurso_ac'
+        if declared=='meta':
+            kind='meta'
+        elif declared and all(field in matches for field in REQUIRED[declared]):
+            kind=declared
+        elif not excluded_sheet(self.title):
+            kind=next((candidate for candidate,signature in HEADER_SIGNATURES
+                       if all(field in matches for field in signature)
+                       and len({matches[field] for field in signature})==len(signature)
+                       and not (candidate=='gastos' and ({'recurso','objeto'}&matches.keys() or
+                                labels[matches['gasto']][0] in ('concepto','partida')))),declared)
+        else:
+            kind=declared
+        self.current=kind
+        if kind in ('compras','compras_objeto','ventas','tiempos','materiales','viajes') and 'fecha' in matches:
+            matches.setdefault('periodo',matches['fecha'])
+        relevant=META if kind=='meta' else (*BRANCHES.get(kind,()),'anio','mes')
+        return {field:matches[field] for field in relevant if field in matches}
+
+    def use_header(self,index,values,columns):
+        self.columns=columns
+        self.headers=values
+        self.header_row=index
 
     def add_row(self,index,values):
         if not self.current and any(term in normalized(self.title) for term in ('lectura','pendientes')):
@@ -346,31 +453,30 @@ class ProfileReader:
                 return
             self.add_record(index,values)
             return
-        labels=tuple(normalized(cell_text(value)) for value in values)
+        forms=tuple(header_forms(value) for value in values)
+        labels=tuple(item[0] for item in forms)
         if not any(labels):
             return
-        if self.suggestion and index == self.suggestion['fila_encabezados']:
+        if not self.current and len(labels)>=2 and labels[0] in ('campo','atributo','parametro') and labels[1] in (
+                'valor','dato','descripcion','detalle'):
+            self.current='meta'
+        known=self.detect_columns(forms)
+        if self.suggestion and index==self.suggestion['fila_encabezados']:
             kind=self.suggestion['tipo']
-            found=self.suggestion['columnas']
-            if all(col<len(labels) and labels[col] for col in found.values()):
-                # Columns already identified by the local reader take precedence.
-                known=self.detect_columns(labels)
-                if (not self.current or self.current==kind) and not (
-                        self.current and all(field in known for field in REQUIRED.get(self.current,()))):
-                    conflicting=any(field in known and known[field]!=col for field,col in found.items())
-                    for field,col in found.items():
-                        incompatible={
-                            'importe':('compra','adquisicion','venta','adquisiciones'),
-                            'cantidad':('vendida','vendidas','ventas'),
-                            'depreciacion':('adquisicion','compra','tasa','vida'),
-                        }
-                        conflicting |= bool(set(labels[col].split()) & set(incompatible.get(field,())))
-                    if not conflicting:
-                        self.current=kind
-                        self.columns={**known,**found}
-                        self.headers=values
-                        return
-        found = self.detect_columns(labels)
+            offered=self.suggestion['columnas']
+            if (not self.current or self.current==kind) and all(col<len(labels) and labels[col] for col in offered.values()):
+                incompatible={'importe':('compra','adquisicion','venta','adquisiciones'),
+                              'cantidad':('vendida','vendidas','ventas'),
+                              'depreciacion':('adquisicion','compra','tasa','vida')}
+                additions={field:col for field,col in offered.items() if field not in known and col not in known.values()
+                           and not set(labels[col].split()).intersection(incompatible.get(field,()))}
+                combined={**known,**additions}
+                if additions and all(field in combined for field in REQUIRED[kind]):
+                    self.current=kind
+                    self.use_header(index,values,combined)
+                    self.applied_suggestion={'tipo':kind,'fila_encabezados':index,'columnas':additions}
+                    return
+        found=known
         if not self.current:
             return
         if self.current=='meta' and len(labels)>=2:
@@ -391,12 +497,39 @@ class ProfileReader:
             else:
                 enough=all(key in found for key in REQUIRED[self.current])
             if enough:
-                self.columns=found
-                self.headers=values
+                self.use_header(index,values,found)
             return
     def add_record(self,index,values):
         row={key:self.field(values[col],index,col,self.headers[col]) for key,col in self.columns.items()
              if col<len(values) and cell_text(values[col])}
+        for key in IDENTIFIER_FIELDS.intersection(row):
+            item=row[key]
+            code=str(item['valor']).strip()
+            if code!=item['valor']:
+                item.update(valor_original=item['valor'],valor=code)
+        if 'unidad' in row:
+            item=row['unidad']
+            unit=normalized(item['valor'])
+            abbreviations={'kilogramo':'kg','kilogramos':'kg','hora':'h','horas':'h','kilometros':'km',
+                           'kilometro':'km','unidades':'unidad','und':'unidad'}
+            if unit in abbreviations:
+                item.update(valor_original=item['valor'],valor=abbreviations[unit])
+        if 'moneda' not in row:
+            currencies={}
+            for key in MONEY_FIELDS.intersection(self.columns):
+                col=self.columns[key]
+                forms=header_forms(self.headers[col])
+                if len(forms)>1:
+                    currencies[money_code(forms[0].split()[-1])]=col
+            if len(currencies)==1:
+                currency,col=next(iter(currencies.items()))
+                row['moneda']=self.field(currency,self.header_row,col,self.headers[col])
+        for key in ('proporcion','tasa'):
+            if key in row and isinstance(raw:=row[key]['valor'],str) and raw.strip().endswith('%'):
+                if (value:=numeric(raw.strip()[:-1])) is not None:
+                    row[key].update(valor=str(value/100),valor_original=raw)
+        if 'periodo' in row and (period:=period_key(row['periodo']['valor'],month=get(row,'mes'))):
+            row['periodo'].update(valor_original=row['periodo']['valor'],valor=period)
         if 'periodo' not in row and 'anio' in row:
             value=period_key(None,row['anio']['valor'],row.get('mes',{}).get('valor'))
             if value:
@@ -429,7 +562,7 @@ class ProfileReader:
             if key:
                 periods[key]=field
         if not periods:
-            for table in ('objetos','recursos','ventas','compras','personal','activos','cargas','horas_oc'):
+            for table in ('objetos','recursos','ventas','compras','compras_objeto','saldos_comerciales','viajes','personal','activos','cargas','horas_oc'):
                 for row in self.tables[table]:
                     if 'periodo' in row and (key:=period_key(row['periodo']['valor'])):
                         periods.setdefault(key,row['periodo'])
@@ -438,7 +571,7 @@ class ProfileReader:
         names={'empresa':'Empresa','rubro':'Actividad o rubro','sistema_actual':'Sistema de referencia','moneda':'Moneda'}
         info=defaultdict(list,self.metadata)
         if not info['moneda']:
-            for group in ('recursos','ventas','materiales'):
+            for group in ('recursos','ventas','materiales','compras','compras_objeto','saldos_comerciales'):
                 info['moneda'].extend(row['moneda'] for row in self.tables[group] if 'moneda' in row)
         for key,name in names.items():
             candidates={}
@@ -494,7 +627,7 @@ class ProfileReader:
                 'periodos':sorted(periods),'cobertura_periodos':self.period_coverage(), 'objetos':list(objects),'pendientes':missing,
                 'conflictos':conflicts,'completos':completed,'evidencias':list(dict.fromkeys(evidences)),
                 'datos_fuente':{key:rows for key,rows in self.tables.items() if rows},
-                'archivo_fuente':self.filename,'version_lectura':4,'notas_fuente':self.notes}
+                'archivo_fuente':self.filename,'version_lectura':READING_VERSION,'notas_fuente':self.notes}
 
     def period_coverage(self):
         coverage = {}
@@ -517,8 +650,34 @@ def get(row,key):
 
 
 def numeric(value):
-    if isinstance(value,(int,float,Decimal)) and not isinstance(value,bool):
+    if isinstance(value,bool):
+        return None
+    if isinstance(value,str):
+        text=value.strip().replace('\u00a0',' ').replace('\u202f',' ')
+        text=re.sub(r'^(?:S/\.?|(?:USD|PEN|EUR|CLP|COP|MXN))\s*','',text,flags=re.I)
+        text=re.sub(r'\s*(?:USD|PEN|EUR|CLP|COP|MXN)$','',text,flags=re.I)
+        if re.fullmatch(r'\d{1,3}(?: \d{3})+(?:[.,]\d+)?',text):
+            text=text.replace(' ','')
+        if ',' in text and '.' in text:
+            decimal=',' if text.rfind(',')>text.rfind('.') else '.'
+            thousands='.' if decimal==',' else ','
+            whole,part=text.rsplit(decimal,1)
+            if not re.fullmatch(r'\d{1,3}(?:'+re.escape(thousands)+r'\d{3})+',whole) or not part.isdigit():
+                return None
+            text=whole.replace(thousands,'')+'.'+part
+        elif re.fullmatch(r'\d{1,3}(?:,\d{3}){2,}|\d{1,3}(?:\.\d{3}){2,}',text):
+            text=text.replace(',','').replace('.','')
+        elif re.fullmatch(r'[1-9]\d{0,2}[,.]\d{3}',text):
+            return None
+        else:
+            text=text.replace(',','.')
+        if not re.fullmatch(r'\d+(?:\.\d+)?',text):
+            return None
+        value=text
+    elif not isinstance(value,(int,float,Decimal)):
+        return None
+    try:
         amount=Decimal(str(value))
-        if amount.is_finite() and amount>=0:
-            return amount
-    return None
+    except InvalidOperation:
+        return None
+    return amount if amount.is_finite() and amount>=0 else None

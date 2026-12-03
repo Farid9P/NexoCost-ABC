@@ -22,6 +22,7 @@ def sector(kind):
     category = general_sector(kind)
     examples = {'Manufactura': 'procesos de producción, consumos y productos',
                 'Comercio': 'compras, almacén, ventas y líneas de producto',
+                'Construcción': 'partidas, frentes de obra, equipos y contratos',
                 'Servicios': 'horas, tareas y servicios prestados',
                 'Por precisar': 'actividad principal, procesos y productos o servicios'}
     return category, examples[category]
@@ -344,7 +345,7 @@ def apply_estimates(source, destination, estimates):
                     if 'Procedencia' not in book:
                         reference=book.create_sheet('Procedencia')
                         reference.append(('tabla','elemento','campo','valor','archivo','hoja','celda',
-                                          'sha256','estado','origen','criterio'))
+                                          'sha256','estado','tipo','origen','criterio'))
                     reference=book['Procedencia']
                     fields=[item.value for item in reference[1]]
                     if not any(row[:3]==(entry['tabla'],entry['elemento'],entry['campo'])

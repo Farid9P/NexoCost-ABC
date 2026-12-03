@@ -24,7 +24,7 @@ def generate(path, account, project, version, model, profile=None, mappings=(), 
         'Identidad':[['empresa_id','proyecto_id','version','empresa'],[account['id'],project,version,company]],
         'Instrucciones':[['Tema','Indicacion'],['Blanco','Dato original reutilizado.'],['Verde claro','Dato calculado o derivado de fuentes verificadas.'],['Amarillo','Estimación aprobada. Consulte Supuestos ABC.'],['Gris claro','Campo opcional, alternativo o no aplicable.'],['Rojo claro','Dato indispensable pendiente. No lo sustituya por cero.'],['Porcentajes','Introduzca 0.25 para 25 %. Las participaciones por origen deben sumar 1.'],['Periodos','Use una misma cobertura para costos, cantidades y ventas. No mezcle años y meses.'],['Resultados','La aplicación realiza los cálculos del modelo.'],['Recursos','Use importe reportado o cantidad y costo unitario; si informa ambas bases deben conciliar.'],['Inventarios y ventas','Para calcular costo de ventas por promedio complete cantidad vendida y los dos saldos iniciales (cero explícito cuando no hay inventario). Alternativamente informe el costo contable de ventas.'],['Estado de resultados','Costo de ventas y gastos son datos contables adicionales; si faltan se mostrará incompleto.']],
         'Modelo':[['definicion_json'],*[[json.dumps(model,ensure_ascii=False)[i:i+30000]] for i in range(0,len(json.dumps(model,ensure_ascii=False)),30000)]],
-        'Periodo':[['periodo','moneda'],[None,None]],
+        'Periodo':[['periodo','moneda','periodo_id','fecha_inicio','fecha_fin'],[None,None,None,None,None]],
         'Recursos':[['id','nombre','importe_reportado','cantidad','costo_unitario'],*[[n['id'],n['name'],None,None,None] for n in model['nodes'] if n['type']=='EC']],
         'Inductores':[['origen','destino','metodo','unidad','valor'],*[[e['source'],e['target'],e['method'],e.get('unit',''),1 if e['method']=='direct' else None] for e in model['edges']]],
         'Objetos':[['id','nombre','cantidad','ventas_netas','costo_ventas_reportado','cantidad_vendida','inventario_inicial_cantidad','inventario_inicial_valor'],*[[n['id'],n['name'],None,None,None,None,None,None] for n in model['nodes'] if n['type']=='OC']],
@@ -48,6 +48,12 @@ def generate(path, account, project, version, model, profile=None, mappings=(), 
                                         *[[label,item,float(value),trace] for label,item,value,trace in references]]
 
         if profile.get('moneda') and profile['moneda'].casefold()!='desconocido':sheets['Periodo'][1][1]=profile['moneda']
+        if all(sheets['Periodo'][1][:2]):
+            from .classic import period_metadata
+            period=period_metadata(*sheets['Periodo'][1][:2], selected_periods(profile))
+            sheets['Periodo'][1][2:]=[period[field] for field in ('periodo_id','fecha_inicio','fecha_fin')]
+    sheets['Instrucciones'].append(['Kardex','Si dispone de movimientos en soles, añada la hoja Compras del maestro '
+                                    'tradicional para consultar el kardex desde la pantalla clásica.'])
     evidence=[edge for edge in model['edges'] if edge.get('estado')]
     if evidence:
         states={'documentada':'Documentada en la fuente','deducida':'Deducida de los datos',

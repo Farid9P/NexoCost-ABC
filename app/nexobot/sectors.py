@@ -45,6 +45,8 @@ def suggestions(query=''):
 
 def general_sector(value):
     text = normalized(value)
+    if any(token in text for token in ('construccion','obra civil','edificacion')):
+        return 'Construcción'
     for category, labels in SECTORS.items():
         if text in {normalized(label) for label in labels}:
             return category
@@ -54,6 +56,6 @@ def general_sector(value):
         return 'Servicios'
     if any(token in text for token in ('comerc','distribuc','venta')):
         return 'Comercio'
-    if 'servicio' in text:
+    if any(word in text for word in ('servicio','restaurante','catering','hoteleria','diseno','consultor')):
         return 'Servicios'
     return 'Por precisar'

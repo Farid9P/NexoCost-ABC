@@ -31,6 +31,7 @@ from ..reports import generate_kardex_report
 from ..utils import etiqueta_objeto_costo
 from .agente_tab import PestanaAgente
 from .flujo_periodos import FlujoPeriodosMixin
+from .flujo_nexi import FlujoNexiMixin
 from .pagina import agregar_pagina
 from .periodos_tab import PestanaEvolucion
 from .simulacion import SimulacionMixin
@@ -235,7 +236,9 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
                     return
                 self.show_modules_screen()
                 for t,n in self.module_tabs:
-                    if n==nombre:self.notebook.select(t);break
+                    if self.notebook.tab(t,'state')!='hidden' and self.notebook.tab(t,'text')==nombre:
+                        self.notebook.select(t)
+                        break
         self.navegacion.bind('<<ComboboxSelected>>',ir_modulo)
 
         self.notebook = ttk.Notebook(root)
@@ -338,6 +341,7 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
         top.pack(fill=tk.X)
         ttk.Label(top, text="Tabla:").pack(side=tk.LEFT)
         combo = ttk.Combobox(top, textvariable=self.table_var, values=IMPORTED_TABLES, state="readonly", width=42)
+        self.table_combo = combo
         combo.pack(side=tk.LEFT, padx=8)
         combo.bind("<<ComboboxSelected>>", lambda _event: self.on_imported_table_selected())
         self.indirect_cost_frame = ttk.Frame(top)
@@ -2010,14 +2014,15 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
             messagebox.showerror("Pruebas", str(exc))
 
 
-class CostosABCApp(CostosABCWindow, tk.Tk):
+class CostosABCApp(FlujoNexiMixin, CostosABCWindow, tk.Tk):
     def __init__(self, db_path=DEFAULT_DB_PATH):
         tk.Tk.__init__(self)
         CostosABCWindow.__init__(self, db_path)
 
 
-class CostosABCSession(CostosABCWindow, tk.Toplevel):
-    def __init__(self, parent, db_path):
+class CostosABCSession(FlujoNexiMixin, CostosABCWindow, tk.Toplevel):
+    def __init__(self, parent, db_path, *, nexi_account=None):
+        self.nexi_account = nexi_account
         tk.Toplevel.__init__(self, parent)
         CostosABCWindow.__init__(self, db_path)
 

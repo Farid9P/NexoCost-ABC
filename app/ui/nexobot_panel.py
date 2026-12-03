@@ -12,6 +12,14 @@ from .nexobot_chat import ChatView, timestamp
 
 def active_context(app):
     """Solo el análisis activo, sin claves de meses en forma de tuplas ni otros proyectos."""
+    if selection:=getattr(app,'nexi_selection',None):
+        from ..nexobot.aggregate import present_objects
+        result=app.nexi_result or {}
+        return {'nombre_registrado':getattr(app,'nombre_registrado',''),
+                'empresa':selection['empresa'],'periodo':selection['cobertura'],'modelo':selection['modelo']['name'],
+                'hoja_costos':present_objects(result),'estado_resultados':result.get('estado_resultados',[]),
+                'asignaciones':result.get('asignaciones',[]),'gastos':result.get('gastos',[]),
+                'nota':'Use los resultados del modelo importado y sus supuestos aprobados.'}
     from ..costing_views import estado_publico
     payload=getattr(app,'analisis_payload',None) or {}
     return {'nombre_registrado':getattr(app,'nombre_registrado',''),'periodo':app.analisis,'hoja_costos':payload.get('hoja',[]),
@@ -34,10 +42,13 @@ def install(app, guide=None, account_root=None, client=None):
     path=Path(app.db_path).parent/'conversacion_nexobot.json'
     history=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
     timer=None
+    def context_id():
+        selected=getattr(app,'nexi_selection',None)
+        return f'nexi-{selected["id"]}' if selected else None
     def append(role,text,save=True,hour=None):
         hour=hour or (timestamp() if save else None)
         if save:
-            history.append({'role':role,'text':text,'hora':hour})
+            history.append({'role':role,'text':text,'hora':hour,'analisis':context_id()})
             temporary=path.with_suffix('.tmp');temporary.write_text(json.dumps(history,ensure_ascii=False),encoding='utf-8');temporary.replace(path)
         label=(getattr(app,'nombre_registrado','') or 'Tú') if role=='Usuario' else role
         chat.append(role,text,label,hour,announce=save)
@@ -51,15 +62,19 @@ def install(app, guide=None, account_root=None, client=None):
         started=perf_counter()
         context=active_context(app)
         from ..nexobot.local_answers import answer
-        local=answer(question,{'periodo':(app.analisis or {}).get('titulo','Sin seleccionar'),'moneda':'PEN',
+        if getattr(app,'nexi_selection',None):
+            local=answer(question,app.nexi_result)
+        else:
+            local=answer(question,{'periodo':(app.analisis or {}).get('titulo','Sin seleccionar'),'moneda':'PEN',
                              'objetos':[{'Objeto':r.get('codigo_producto',r.get('codigo_ot','Objeto')),'Costo total':r['costo_total_ot'],
                                          'Cantidad':r['cantidad_producida'],'Costo unitario':r['costo_unitario_ot']} for r in context['hoja_costos']]})
         if local:
             append('NexoBot',local)
             return
-        context['historial']=[{'role':m['role'],'text':m['text'][:450]} for m in history[-4:]]
-        for key in ('hoja_costos','estado_resultados','actividades','alertas','ec_ac','ac_oc_produccion','ac_oc_soporte'):
-            rows=context[key]
+        scoped=[message for message in history if message.get('analisis')==context_id()]
+        context['historial']=[{'role':m['role'],'text':m['text'][:450]} for m in scoped[-4:]]
+        for key in ('hoja_costos','estado_resultados','actividades','alertas','ec_ac','ac_oc_produccion','ac_oc_soporte','asignaciones'):
+            rows=context.get(key,[])
             if len(rows)>50:
                 context[key+'_total_filas']=len(rows)
                 context[key]=rows[:50]
@@ -100,6 +115,7 @@ def install(app, guide=None, account_root=None, client=None):
             timer=None
 
     def close():
+        chat.stop_audio()
         stop(False)
         window.withdraw()
 

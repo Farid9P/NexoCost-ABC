@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile
 
 import openpyxl
 from openpyxl.utils.exceptions import InvalidFileException
@@ -70,6 +71,7 @@ class ImportResult:
     batch_id: int | None = None
     imported_rows: dict[str, int] = field(default_factory=dict)
     issues: list[ImportIssue] = field(default_factory=list)
+    format: str = "tradicional"
 
     @property
     def errors(self) -> list[ImportIssue]:
@@ -110,7 +112,15 @@ def validate_workbook(excel_path: str | Path) -> ImportResult:
 
     try:
         from .input_layout import normalizar, hoja_origen
-        wb = normalizar(openpyxl.load_workbook(path, data_only=True))
+        from .nexobot.classic import is_template, read
+        source = openpyxl.load_workbook(path, data_only=True)
+        if is_template(source.sheetnames):
+            source.close()
+            template, _ = read(path)
+            return ImportResult(True, format="nexi", issues=[
+                ImportIssue("ADVERTENCIA", f"Pendiente para calcular: {label}", sheet, column_name=cell)
+                for sheet, cell, label in template.pending])
+        wb = normalizar(source)
     except PermissionError:
         return ImportResult(
             False,
@@ -122,7 +132,7 @@ def validate_workbook(excel_path: str | Path) -> ImportResult:
                 )
             ],
         )
-    except (InvalidFileException, OSError) as exc:
+    except (InvalidFileException, BadZipFile, OSError) as exc:
         return ImportResult(
             False,
             issues=[
@@ -228,8 +238,12 @@ def _read_sheet_rows(workbook: openpyxl.Workbook, sheet_name: str, expected_head
 
 
 def import_excel_to_sqlite(excel_path: str | Path, db_path: str | Path) -> ImportResult:
-    initialize_database(db_path)
     validation = validate_workbook(excel_path)
+    if validation.ok and validation.format == "nexi":
+        from .nexobot.classic import import_template
+        validation.batch_id, _, validation.imported_rows = import_template(excel_path, db_path)
+        return validation
+    initialize_database(db_path)
     with db_session(db_path) as conn:
         batch_id = create_import_batch(conn, excel_path)
         for issue in validation.issues:

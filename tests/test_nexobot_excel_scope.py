@@ -1,3 +1,4 @@
+import gc
 import tempfile
 import unittest
 from io import BytesIO
@@ -21,6 +22,10 @@ from test_nexobot import MODEL, drain_ui
 
 
 class TestExcelScope(unittest.TestCase):
+    def tearDown(self):
+        # Libera variables de Tk en el hilo que creó las ventanas de cada caso.
+        gc.collect()
+
     def test_global_quantity_requires_approval_and_has_two_traces(self):
         from app.nexobot.aggregate import GLOBAL_UNIT, present_objects
         from app.nexobot.guided import apply_estimates, audit_template

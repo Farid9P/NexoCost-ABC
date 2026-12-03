@@ -470,7 +470,8 @@ def build_from_source(profile,route,route_types,source_hash):
     if not layers['EC']:
         pending.append('Recursos o costos directos identificados')
     if not objects or not layers['EC'] or any(not layers[kind] for kind in route_types[1:-1]):
-        return None,[],pending
+        partial={'name':route,'nodes':nodes,'edges':edges,'borrador':True} if nodes else None
+        return partial,mappings,pending
 
     next_layer=layers[route_types[1]]
     activity_centers=defaultdict(list)

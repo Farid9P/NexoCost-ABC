@@ -37,9 +37,9 @@ class FlujoPeriodosMixin:
 
     # ------------------------------------------------------------------ construccion
     def _build_import_box(self, parent) -> None:
-        caja = ttk.LabelFrame(parent, text="Importar Excel maestro (uno o varios meses)", padding=12, style="Section.TLabelframe")
+        caja = ttk.LabelFrame(parent, text="Importar Excel maestro o plantilla de Nexi", padding=12, style="Section.TLabelframe")
         caja.pack(fill=tk.X)
-        ttk.Label(caja, text="Archivos Excel maestros:").grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(caja, text="Archivos Excel:").grid(row=0, column=0, sticky=tk.W)
         entrada = ttk.Entry(caja, textvariable=self.excel_path, state="readonly")
         entrada.grid(row=0, column=1, sticky=tk.EW, padx=8)
         caja.columnconfigure(1, weight=1)
@@ -51,8 +51,8 @@ class FlujoPeriodosMixin:
         info.bind("<Configure>", lambda e: info.configure(wraplength=max(400, e.width - 10)))
         ttk.Label(
             caja,
-            text="Puede seleccionar varios archivos a la vez (Ctrl o Shift + clic). Cada archivo es un mes: el sistema lee su "
-                 "hoja Periodo, lo valida, lo importa y calcula sus costos.",
+            text="Seleccione los maestros mensuales en un grupo separado. Una plantilla de Nexi conserva "
+                 "el mes, intervalo o año con el que se generó.",
             style="Subtitle.TLabel",
         ).grid(row=2, column=0, columnspan=5, sticky=tk.W, pady=(4, 0))
 
@@ -80,7 +80,7 @@ class FlujoPeriodosMixin:
 
     # ------------------------------------------------------------------ archivos
     def choose_excel(self) -> None:
-        rutas = filedialog.askopenfilenames(title="Seleccionar Excel maestros (uno por mes)",
+        rutas = filedialog.askopenfilenames(title="Seleccionar Excel maestros o plantillas de Nexi",
                                             filetypes=[("Excel", "*.xlsx"), ("Todos", "*.*")], parent=self)
         self.set_excel_paths(rutas)
 

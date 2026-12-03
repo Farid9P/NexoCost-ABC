@@ -534,6 +534,9 @@ class TestNexoBot(unittest.TestCase):
                     fill_colors={cell.fill.fgColor.rgb[-6:] for cell in (
                         row[4] for row in book['Inductores'].iter_rows(min_row=2) if row[4].value is not None)}
                     self.assertTrue({'DDF3E4','FFF0B3'}<=fill_colors)
+                    if profile['datos_fuente'].get('reparto'):
+                        telephone=next(r for r in book['Recursos'].values if r[1]=='Teléfono')
+                        self.assertEqual(telephone[2],20)
                 finally:
                     book.close()
                 _,missing,_,_=audit_template(final,app.account,app.state_data['project'],app.state_data['version'])

@@ -10,6 +10,7 @@ class ModeloTab:
         self.app=app
         self.detalles = {}
         self.botones = {}
+        self.notas = {}
         for titulo,tablas,detalles in [
             ('Proceso 1 EC-AC',[('Inductores y participacion','p1_pesos'),('Reparto proporcional S/','p1')],['proceso1']),
             ('Proceso 2 AC-OC',[('Inductores por objeto de costo','p2_pesos'),('Reparto proporcional S/','p2'),('Totales por objeto de costo S/','p2_totales')],['proceso2_produccion','proceso2_soporte']),
@@ -20,7 +21,13 @@ class ModeloTab:
             ttk.Label(tab,text=titulo,style='Title.TLabel').pack(anchor='w',pady=(0,8))
             nota=('Costos indirectos de produccion y soporte presentados juntos. Las asignaciones originales se conservan.' if 'Proceso' in titulo else
                   'Los costos de fabricacion incluyen soporte. No se calcula resultado operativo sin gastos de administracion, ventas y financieros.')
-            ttk.Label(tab,text=nota,wraplength=1050,style='Subtitle.TLabel').pack(anchor='w',pady=(0,8))
+            caption=ttk.Label(tab,text=nota,wraplength=1050,style='Subtitle.TLabel')
+            caption.pack(anchor='w',pady=(0,8))
+            self.notas[titulo]=(caption,nota)
+            if titulo=='Estado de resultados':
+                self.resumen_nexi=ttk.LabelFrame(tab,text='Gastos y resultado del periodo',padding=8,height=200)
+                self.resumen_nexi.pack_propagate(False)
+                app.trees['resumen_nexi']=app._make_tree(self.resumen_nexi)
             acciones = ttk.Frame(tab)
             acciones.pack(fill='x',pady=(0,8))
             for nombre,clave in tablas:
@@ -54,6 +61,17 @@ class ModeloTab:
                 panel.add(caja,text={'proceso2_produccion':'Produccion', 'proceso2_soporte':'Soporte'}.get(clave,'Detalle y simulacion'))
                 app.trees[clave]=app._make_tree(caja)
                 app.trees[clave].bind('<ButtonRelease-1>',lambda e,k=clave:app.open_calculation_detail_from_event(k,e))
+
+    def mostrar_nexi(self, activo):
+        for caption,legacy in self.notas.values():
+            caption.configure(text='Datos, reglas y resultados de la plantilla importada.'
+                              if activo else legacy)
+        for button in self.botones.values():
+            button.configure(state='disabled' if activo else 'normal')
+        if activo:
+            self.resumen_nexi.pack(fill='x',pady=6)
+        else:
+            self.resumen_nexi.pack_forget()
 
     def refrescar(self):
         with db_session(self.app.db_path) as conn:
