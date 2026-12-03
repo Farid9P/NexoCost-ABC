@@ -4,3 +4,5 @@ matplotlib>=3.8.0
 pandas>=2.0.0
 pyinstaller>=6.0.0
 
+
+tkinterdnd2>=0.4.3

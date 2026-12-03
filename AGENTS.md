@@ -1,3 +1,14 @@
+Actualizacion de configuracion IA (2 de diciembre de 2026): el presupuesto es informativo y nunca bloquea consultas ni reduce capacidades. Avisar desde el 80 % y mostrar gasto mensual estimado separado de consumos sin confirmar. La interfaz no solicita clave; usar `python -m app.nexobot.configure_key` para guardarla en Credenciales de Windows, nunca en codigo. El contador local no es una sincronizacion con OpenAI Billing.
+
+Actualizacion NexoBot y multiempresa (prevalece sobre las restricciones historicas a un solo modelo):
+- El arranque principal utiliza registro e inicio de sesion local, una empresa por cuenta y proyectos/versiones separados en LOCALAPPDATA/SistemaABC.
+- Se admiten modelos aciclicos EC, CA, AC y OC con asignaciones directas, porcentuales y por cantidades. El motor compatible con Frenosa se conserva separado y sus resultados de referencia deben mantenerse.
+- Nunca borrar automaticamente los datos al abrir la aplicacion. Cada proyecto debe guardar entradas, ejecuciones, simulaciones y reportes en su propio espacio.
+- NexoBot propone perfiles y modelos; el usuario confirma. La aplicacion valida las plantillas y calcula. Datos pendientes no equivalen a cero.
+- La clave OpenAI se guarda solo en Credenciales de Windows. Presupuesto inicial estimado: USD 5 por instalacion al mes. No guardar claves en codigo, SQLite, logs ni Git.
+- La validacion real de respuestas de OpenAI requiere una clave configurada; no describir pruebas con respuestas simuladas como evaluaciones reales del modelo.
+- Consultar docs/NEXOBOT.md para uso, limites, almacenamiento y pruebas. La compilacion final del ejecutable sigue pendiente.
+
 Actualizacion funcional del 2 de diciembre de 2026 (prevalece sobre las referencias historicas siguientes):
 - Solo se ofrece el Modelo 1 en la seleccion de la aplicacion; los modelos 2 y 3 no se muestran.
 - La aplicacion realiza todos los calculos a partir de datos fuente del Excel, sin resultados precargados ni formulas de calculo en los archivos de entrada.

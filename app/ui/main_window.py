@@ -92,6 +92,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         self.minsize(1080, 680)
         self.after(0, self.maximize_window)
         self.db_path = Path(db_path)
+        self.reports_dir = self.db_path.parent / "reports"
         self.excel_path = tk.StringVar(value="")
         self.status_text = tk.StringVar(value="Seleccione, valide e importe uno o varios Excel maestros (un mes cada uno) para iniciar.")
         self.model_var = tk.StringVar(value="")
@@ -128,8 +129,8 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         self._init_simulacion()
         self._configure_style()
         self._build_layout()
-        # Al abrir la aplicacion no hay archivos cargados (se importan en la pantalla inicial).
-        iniciar_sesion_vacia(self.db_path)
+        # Los datos pertenecen al proyecto y persisten entre sesiones.
+        initialize_database(self.db_path)
         self.recargar_meses_cargados()
         self.reset_model_selector()
 
@@ -579,7 +580,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
     def _build_outputs_tab(self) -> None:
         pagina, tab = agregar_pagina(self.notebook, "Reportes", min_alto=560)
         self.module_tabs.append((pagina, "Reportes"))
-        ttk.Label(tab, text=f"Reportes se guardan en: {REPORTS_DIR}", style="Subtitle.TLabel").pack(anchor=tk.W)
+        ttk.Label(tab, text=f"Reportes se guardan en: {self.reports_dir}", style="Subtitle.TLabel").pack(anchor=tk.W)
         actions = ttk.Frame(tab)
         actions.pack(fill=tk.X, pady=(8, 0))
         ttk.Button(actions, text="Generar reportes Excel", command=self.generate_reports).pack(side=tk.LEFT, padx=4)
@@ -1705,10 +1706,10 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
     def save_improvement_proposal(self) -> None:
         if self.proposal_text is None:
             return
-        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
         path = filedialog.asksaveasfilename(
             title="Guardar propuesta de mejoras",
-            initialdir=str(REPORTS_DIR),
+            initialdir=str(self.reports_dir),
             initialfile="Propuesta_mejoras_editable.txt",
             defaultextension=".txt",
             filetypes=[("Texto", "*.txt"), ("Todos", "*.*")],
@@ -1951,19 +1952,19 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
 
     def refresh_outputs(self) -> None:
         rows = []
-        for path in sorted(REPORTS_DIR.glob("*")) if REPORTS_DIR.exists() else []:
+        for path in sorted(self.reports_dir.glob("*")) if self.reports_dir.exists() else []:
             rows.append({"archivo": path.name, "ruta": str(path), "tipo": path.suffix})
         self.populate_tree("salidas", rows)
 
     def generate_reports(self) -> None:
         try:
             payload = self.active_dashboard_payload()
-            paths = generate_all_reports(self.db_path, REPORTS_DIR, payload or None)
+            paths = generate_all_reports(self.db_path, self.reports_dir, payload or None)
             if self.analisis and self.calculo_ejecutado:
                 from ..reporte_periodos import generar_reporte_periodos
 
                 paths.append(generar_reporte_periodos(self.db_path, self.analisis["meses"], self.analisis["tipo"],
-                                                      self.analisis["titulo"], REPORTS_DIR, resultados=self.resultados_actuales))
+                                                      self.analisis["titulo"], self.reports_dir, resultados=self.resultados_actuales))
             self.refresh_outputs()
             messagebox.showinfo("Reportes", "Reportes generados:\n" + "\n".join(str(path) for path in paths))
         except Exception as exc:
@@ -1971,7 +1972,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
 
     def generate_kardex(self) -> None:
         try:
-            path = generate_kardex_report(self.db_path, REPORTS_DIR)
+            path = generate_kardex_report(self.db_path, self.reports_dir)
             self.refresh_outputs()
             messagebox.showinfo("Kardex", f"Kardex por promedio ponderado generado:\n{path}")
         except Exception as exc:
@@ -1980,14 +1981,14 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
     def generate_documents(self) -> None:
         try:
             payload = self.active_dashboard_payload()
-            paths = generate_all_documents(self.db_path, REPORTS_DIR, dashboard_payload_override=payload or None)
+            paths = generate_all_documents(self.db_path, self.reports_dir, dashboard_payload_override=payload or None)
             self.refresh_outputs()
             messagebox.showinfo("Documentos", "Documentos generados:\n" + "\n".join(str(path) for path in paths))
         except Exception as exc:
             messagebox.showerror("Documentos", str(exc))
 
     def generate_dashboard_png(self) -> None:
-        path = generate_dashboard_image(self.db_path, REPORTS_DIR, self.active_dashboard_payload() or None)
+        path = generate_dashboard_image(self.db_path, self.reports_dir, self.active_dashboard_payload() or None)
         self.refresh_outputs()
         if path:
             messagebox.showinfo("Dashboard", f"Dashboard PNG generado: {path}")
@@ -2001,7 +2002,7 @@ class CostosABCApp(FlujoPeriodosMixin, SimulacionMixin, tk.Tk):
         try:
             from ..tests_runner import run_selected_files_tests
 
-            result, informe = run_selected_files_tests(self.archivos_excel, REPORTS_DIR)
+            result, informe = run_selected_files_tests(self.archivos_excel, self.reports_dir)
             self.refresh_outputs()
             summary = (f"Pruebas ejecutadas: {len(result)}\nConformes: {sum(1 for item in result if item['ok'])}"
                        f"\nInforme: {informe}")

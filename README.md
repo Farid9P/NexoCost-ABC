@@ -1,3 +1,15 @@
+# Inicio con NexoBot
+
+Ejecute `python -m app.main`. La bienvenida permite registrarse o iniciar sesion; cada cuenta tiene una empresa y sus datos persisten entre sesiones. **Configuracion IA** permite editar solamente el presupuesto mensual de referencia y consultar el gasto estimado; no bloquea consultas. Para registrar la clave fuera de la interfaz ejecute una vez `python -m app.nexobot.configure_key` e introdúzcala en la entrada oculta. No pegue la clave en los archivos del proyecto. Consulte [la guia NexoBot](docs/NEXOBOT.md).
+
+La preparacion permite adjuntar o arrastrar Excel, revisar la interpretacion, confirmar un modelo con su diagrama y guardar una plantilla. Los proyectos configurables generan sus procesos segun las conexiones EC, CA, AC y OC. El acceso **Modelo 1 compatible** mantiene las pantallas y calculos de Frenosa dentro del espacio privado de la cuenta.
+
+Las plantillas pueden incorporar datos de celdas verificadas y confirmadas, con su procedencia. El nuevo espacio de trabajo incluye dashboard, detalles, edicion para simulaciones, historial de periodos y versiones, y exportaciones. Los escenarios propuestos por NexoBot se calculan en copias independientes despues de confirmar sus supuestos.
+
+La evaluacion real de OpenAI con las cuatro empresas sigue pendiente de configurar la clave; las pruebas locales y de respuestas simuladas no sustituyen esa evaluacion. El ejecutable se compilara despues de la validacion funcional.
+
+Las referencias siguientes describen el flujo compatible anterior; la documentacion de NexoBot prevalece para cuentas, persistencia y modelos personalizados.
+
 Actualizacion funcional del 1 de diciembre de 2026 (prevalece sobre las referencias anteriores a OT):
 - El sistema es generico para empresas; Frenosa es un caso de estudio.
 - El objeto de costo de Frenosa es Producto terminado. Se usa una sola hoja Objetos_Costo.

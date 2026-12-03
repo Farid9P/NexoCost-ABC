@@ -213,7 +213,7 @@ class TestCorreccionesCosteo(unittest.TestCase):
         from app.ui.main_window import CostosABCApp
         from types import SimpleNamespace
         rutas = [str(MAESTRO),str(MAESTRO)]
-        app = SimpleNamespace(archivos_excel=rutas,db_path=self.db,refresh_outputs=lambda:None)
+        app = SimpleNamespace(archivos_excel=rutas,db_path=self.db,reports_dir=self.dir,refresh_outputs=lambda:None)
         antes = hashlib.sha256(self.db.read_bytes()).hexdigest()
         with (patch('app.tests_runner.run_selected_files_tests',return_value=([{'ok':True}],self.dir/'pruebas.docx')) as runner,
               patch('app.ui.main_window.messagebox.showinfo')):

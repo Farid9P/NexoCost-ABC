@@ -39,8 +39,10 @@ class ModeloTab:
             panel = ttk.Notebook(ventana)
             panel.pack(fill='both', expand=True, padx=10, pady=8)
             def abrir(v=ventana):
+                v.transient('')
                 v.deiconify()
-                v.transient(app)
+                v.update_idletasks()
+                v.state("normal")
                 v.lift()
                 v.focus_set()
             boton=ttk.Button(acciones,text='Ver calculos y simular valores',command=abrir)
