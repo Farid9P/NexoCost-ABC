@@ -44,6 +44,34 @@ class TestNexoBot(unittest.TestCase):
             with self.assertRaises(ValueError):a.register('ana','clave1234','Otra','Servicios')
             self.assertNotIn(b'clave1234',a.path.read_bytes())
 
+    def test_chat_is_session_only_and_old_snapshots_are_cleaned(self):
+        from app.nexobot.accounts import purge_old_conversations, read_preparation
+        from app.nexobot.projects import save_version
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            messages = [{'role': 'Usuario', 'text': 'Pregunta de prueba'},
+                        {'role': 'NexoBot', 'text': 'Respuesta de prueba'}]
+            state = {'fase': 'listo', 'project': 'costeo', 'version': 1, 'mensajes': messages,
+                     'operacion_remota': {'question_override': 'Pregunta anterior'}, 'context_start': 1}
+            save_state(folder, state)
+            save_version(folder, state)
+            snapshot = folder / 'costeo' / '1' / 'preparacion.json'
+            self.assertNotIn('mensajes', json.loads((folder / 'preparacion.json').read_text(encoding='utf-8')))
+            self.assertNotIn('Pregunta anterior', snapshot.read_text(encoding='utf-8'))
+            self.assertEqual(state['mensajes'], messages)
+            self.assertEqual(read_state(folder)['mensajes'], [])
+
+            snapshot.write_text(json.dumps(state), encoding='utf-8')
+            legacy = folder / 'frenosa' / 'migrado' / 'conversacion_nexobot.json'
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text(json.dumps(messages), encoding='utf-8')
+            purge_old_conversations(folder)
+            self.assertFalse(legacy.exists())
+            self.assertEqual(read_preparation(snapshot)['mensajes'], [])
+            self.assertNotIn('Respuesta de prueba', snapshot.read_text(encoding='utf-8'))
+            self.assertEqual(read_preparation(snapshot)['project'], 'costeo')
+
     def test_centers_and_conservation(self):
         result=calculate(MODEL,{'R':120},{('A','X'):1,('A','Y'):3},{'X':2,'Y':3})
         self.assertEqual([float(r['Costo total']) for r in result['objetos']],[30,90])
@@ -70,10 +98,10 @@ class TestNexoBot(unittest.TestCase):
             with self.assertRaises(ValueError):load_and_calculate(p,{'id':'otro'},'p1',1,MODEL)
 
     def test_sources_cases(self):
-        paths=list(Path('data/Otras fuentas de otras empresas').glob('*.xlsx'))
-        self.assertEqual(len(paths),4)
-        for path in paths:
-            result=inspect_excel(path)
+        folder = Path('data/Otras fuentas de otras empresas')
+        for name in ('Fuente_Comercial_Luzy_2019.xlsx', 'Fuente_PLUXTEC_Junio_2019.xlsx',
+                     'Fuente_Polleria_Emmanuel_2024.xlsx', 'Fuente_ROMASA_2020_2021.xlsx'):
+            result=inspect_excel(folder / name)
             self.assertTrue(result['sha256']);self.assertTrue(result['hojas'])
             self.assertTrue(result['hojas'][0]['muestra'][0][0]['celda'])
 
@@ -428,7 +456,7 @@ class TestNexoBot(unittest.TestCase):
                     app.confirm_sources(confirmed=True)
                     self.assertEqual(app.state_data['ruta_recomendada'],tuple(ROUTES)[2])
                     self.assertEqual([o['numero'] for o in app.state_data['alternativas']],[1,2,3])
-                    app.question.insert(0,'opción 2')
+                    app.question.insert('1.0','opción 2')
                     app.send()
                     api.assert_not_called()
                 model=app.state_data['model']
@@ -477,14 +505,14 @@ class TestNexoBot(unittest.TestCase):
                 self.assertEqual({key:app.state_data[key] for key in snapshot},snapshot)
                 self.assertIn('max_output_tokens',(app.accounts.root/'rendimiento_nexobot.jsonl').read_text(encoding='utf-8'))
                 with patch.object(app.client,'ask',side_effect=AssertionError('La consulta de error es local')) as api:
-                    app.question.insert(0,'¿Cuál era el error?')
+                    app.question.insert('1.0','¿Cuál era el error?')
                     app.send()
                     api.assert_not_called()
                     self.assertIn('límite de salida',app.state_data['mensajes'][-1]['text'])
                 malformed={'respuesta':'Posible perfil','perfil_json':{'empresa':'Otra','sistema_actual':'ABC',
                            'moneda':'USD','periodos':[],'objetos':[],'pendientes':[],'evidencias':'Empresa!A2'}}
                 with patch.object(app.client,'ask',return_value=malformed) as api:
-                    app.question.insert(0,'reintentar')
+                    app.question.insert('1.0','reintentar')
                     app.send()
                     drain_ui(app)
                     self.assertEqual(api.call_args.kwargs['purpose'],'perfil')
@@ -499,7 +527,7 @@ class TestNexoBot(unittest.TestCase):
                     self.assertFalse(final.exists())
                     plan=app.state_data['plan_plantilla']
                     self.assertTrue(plan['groups'])
-                    app.question.insert(0,'opción 2')
+                    app.question.insert('1.0','opción 2')
                     app.send()
                     app.update()
                     review=next(window for window in app.guide.winfo_children() if isinstance(window,EstimateReview))

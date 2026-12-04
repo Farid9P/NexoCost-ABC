@@ -1,5 +1,37 @@
 # NexoBot: uso y arquitectura
 
+El módulo clásico **Preguntas Frecuentes** contiene el catálogo de consultas.
+En el chat, **Enter** envía y **Shift + Enter** inserta una línea. Para dictar,
+pulse **🎙 Dictar**, hable y pulse **Detener**. El audio se envía a OpenAI para
+transcribirlo en español. La transcripción queda en el cuadro editable y se envía
+como pregunta cuando pulse **Enviar**. El dictado requiere micrófono, conexión y
+la clave configurada de NexoBot. Su costo estimado se suma al consumo local.
+
+## Funciones clásicas en plantillas Nexi (3 de diciembre de 2026)
+
+Las plantillas importadas conservan Ver cálculos, matrices por destino, totales por
+objeto, propuestas editables e informe de pruebas. Los valores numéricos de Recursos,
+Inductores, Objetos, Gastos y movimientos de Compras se pueden simular en Datos
+importados. Ejecute nuevos cálculos para validar el conjunto de cambios, incluidos
+los porcentajes. Restablecer recupera las entradas originales. La comparación muestra
+los cambios y la diferencia de costo por objeto. No se permite editar resultados
+derivados como saldos del kardex ni fórmulas: sus entradas determinan el resultado.
+
+Los cambios se guardan por importación en SQLite, separados del Excel original.
+La exportación Excel incluye Entradas_simulacion.xlsx para reproducir el escenario.
+Los reportes se bloquean mientras haya cambios pendientes de recalcular. El informe
+de pruebas valida las entradas y comprueba la reproducibilidad de dos ejecuciones.
+El flujo de maestros conserva sus controles anteriores, incluidos análisis de varios
+meses y dashboard clásico. Las plantillas Nexi mantienen su cobertura de origen;
+no se inventa una evolución mensual a partir de un importe anual agregado.
+
+NexoBot recibe ayuda sobre módulos, resultados, fórmulas de asignación, gastos,
+propuestas editadas, entradas, supuestos, procedencia y cambios de simulación del
+análisis activo. Advierte cuando los resultados son anteriores a cambios pendientes.
+Las consultas priorizan registros relacionados con la pregunta cuando hay muchos
+datos; las muestras parciales se identifican. La IA explica resultados proporcionados
+por la aplicación y señala información ausente; no garantiza contestar sin errores.
+
 ## Iniciar
 
 Instale las dependencias de `requirements.txt` y ejecute `python -m app.main`.
@@ -9,8 +41,8 @@ el boton Adjuntar Excel sigue disponible.
 Registre nombre de usuario, contraseña de al menos ocho caracteres, empresa y tipo.
 Cada cuenta representa una empresa. Las contraseñas se guardan con scrypt y sal
 aleatoria; la aplicacion no puede recuperarlas como texto.
-Los chats muestran el nombre registrado en lugar de Usuario, tambien al recuperar
-conversaciones anteriores. NexoBot recibe ese nombre para dirigirse a la persona.
+Los chats muestran el nombre registrado. NexoBot recibe ese nombre para dirigirse a
+la persona. Cada inicio de sesión empieza con una conversación nueva.
 
 **Configuración IA** permite editar el modelo de OpenAI, sus tarifas de referencia
 y el presupuesto mensual. USD 5 es la referencia inicial: avisa desde USD 4 (80 %),
@@ -113,20 +145,22 @@ se sobrescribe un proyecto existente. La base original no se modifica.
 
 NexoBot esta disponible desde todas las pestañas de la ventana compatible. Cierre
 esa ventana antes de cerrar sesion en la ventana principal.
-La conversacion compatible se conserva junto a su base. El contexto toma los datos
-del analisis activo, incluidos los periodos consolidados, y usa etiquetas de margen bruto.
+La conversación vive en memoria durante la sesión. El contexto toma los datos del
+análisis activo, incluidos los periodos consolidados, y usa etiquetas de margen bruto.
 
 ## Almacenamiento y privacidad
 
 `%LOCALAPPDATA%/SistemaABC` contiene las cuentas, el registro de consumo y una carpeta
 por empresa identificada mediante UUID. Cada proyecto/version guarda su plantilla,
 entradas iniciales/actuales y una base SQLite con entradas originales y resultados de
-cada ejecucion. Los borradores y conversaciones se guardan localmente.
+cada ejecución. La preparación del proyecto se conserva en disco. Las preguntas, las
+respuestas y las consultas pendientes se descartan al cerrar sesión o la aplicación.
+Al iniciar sesión se limpian también los historiales guardados por versiones anteriores.
 
 El aislamiento evita mezclas dentro de la aplicacion; no cifra los archivos contra
 otras personas que tengan acceso a la misma cuenta de Windows. Las consultas a
 OpenAI transmiten el contexto necesario y las imagenes adjuntas. La API se solicita
-con `store=false`; el historial utilizado por la aplicacion es local.
+con `store=false`. Dentro de la aplicación, el historial se utiliza durante la sesión activa.
 
 Las fuentes, textos e imagenes se tratan como datos, nunca como instrucciones para
 ejecutar codigo o SQL. No hay herramientas de escritura de datos expuestas al modelo.

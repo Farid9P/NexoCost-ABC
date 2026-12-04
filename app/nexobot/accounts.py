@@ -66,16 +66,42 @@ class Accounts:
         return folder
 
 
+SESSION_FIELDS = {'mensajes', 'context_start', 'operacion_remota', 'ultimo_error_remoto', 'ultimo_error', 'alternativas'}
+
+
+def read_preparation(path):
+    state = json.loads(path.read_text(encoding='utf-8'))
+    clean = {key: value for key, value in state.items() if key not in SESSION_FIELDS}
+    if clean != state:
+        write_preparation(path, clean)
+    return {**clean, 'mensajes': []}
+
+
 def read_state(folder):
-    path = Path(folder)/'preparacion.json'
-    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'fase':'fuentes','fuentes':[], 'mensajes':[]}
+    path = Path(folder) / 'preparacion.json'
+    return read_preparation(path) if path.exists() else {'fase': 'fuentes', 'fuentes': [], 'mensajes': []}
 
 
 def save_state(folder,state):
-    path=Path(folder)/'preparacion.json'
+    write_preparation(Path(folder) / 'preparacion.json', state)
+
+
+def write_preparation(path, state):
+    data = {key: value for key, value in state.items() if key not in SESSION_FIELDS}
     temp=path.with_suffix('.tmp')
-    temp.write_text(json.dumps(state,ensure_ascii=False,indent=2),encoding='utf-8')
+    temp.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
     temp.replace(path)
+
+
+def purge_old_conversations(folder):
+    folder = Path(folder)
+    for snapshot in [folder / 'preparacion.json', *folder.glob('*/*/preparacion.json')]:
+        if snapshot.is_file():
+            read_preparation(snapshot)
+        snapshot.with_suffix('.tmp').unlink(missing_ok=True)
+    for directory in (folder / 'frenosa', folder / 'frenosa' / 'migrado'):
+        for suffix in ('.json', '.tmp'):
+            (directory / f'conversacion_nexobot{suffix}').unlink(missing_ok=True)
 
 
 def migrate_legacy(source, destination):

@@ -9,19 +9,20 @@ from ..analisis_periodos import leer_periodo_excel
 from ..model_availability import CostingModelStatus
 from ..nexobot import classic
 from ..nexobot.aggregate import present_objects
+from .nexi_functions import NexiFunctionsMixin
 
 
 NEXI_TYPE = 'Periodos de Nexi'
 TABLES = {
     'Empresa':'Identidad','Periodo':'Periodo','Elementos de costo':'Recursos','Centros de costos':'Centros',
     'Actividades':'Actividades','Objetos de costo':'Objetos','Inductores':'Inductores',
-    'Gastos':'Gastos','Inventarios':'Inventarios','Kardex':'Kardex','Procedencia':'Procedencia',
+    'Gastos':'Gastos','Inventarios':'Inventarios','Compras y movimientos':'Compras','Kardex':'Kardex','Procedencia':'Procedencia',
     'Supuestos aprobados':'Supuestos ABC','Evidencias del Excel':'Datos fuente ABC',
     'Relaciones':'Relaciones ABC','Observaciones':'Observaciones fuente',
 }
 
 
-class FlujoNexiMixin:
+class FlujoNexiMixin(NexiFunctionsMixin):
     nexi_account = None
     nexi_selection = None
     nexi_result = None
@@ -112,8 +113,11 @@ class FlujoNexiMixin:
             self.actualizar_opciones_periodo()
 
     def actualizar_opciones_periodo(self):
+        self.switch_proposal_period(None)
         self.nexi_selection=None
         self.nexi_result=None
+        self.nexi_dirty=False
+        self.analisis_payload=None
         self.restore_classic_widgets()
         if self.tipo_analisis_var.get()!=NEXI_TYPE:
             self.quitar_button.configure(state='normal' if self.meses_cargados else 'disabled')
@@ -137,13 +141,19 @@ class FlujoNexiMixin:
         self.period_status.configure(text='Elija la empresa y cobertura importadas. Cada plantilla conserva su periodo completo.')
 
     def seleccionar_analisis(self):
+        self.analisis_payload=None
         if self.tipo_analisis_var.get()!=NEXI_TYPE:
-            return super().seleccionar_analisis()
+            super().seleccionar_analisis()
+            key = ('clásico', tuple(self.analisis['meses'])) if self.analisis else None
+            self.switch_proposal_period(key)
+            return
         selected=self.nexi_options.get(self.periodo_analisis_var.get())
         if not selected:
             return
+        self.switch_proposal_period(('nexi', selected['id']))
         self.nexi_selection=selected
         self.nexi_result=None
+        self.nexi_dirty=False
         self.calculo_ejecutado=False
         self.active_period=selected['cobertura']
         model=selected['modelo']
@@ -178,15 +188,16 @@ class FlujoNexiMixin:
         self.nexi_diagram.pack(fill='both',expand=True)
         self.nexi_diagram.set_model(self.nexi_selection['modelo'])
 
-    def execute_calculation(self):
+    def execute_calculation(self, *, restore=False):
         if not self.nexi_selection:
             return super().execute_calculation()
         from ..nexobot.dashboard import figure
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
         try:
             selected=self.nexi_selection
-            result=classic.calculate_import(self.db_path,selected['id'],self.nexi_account)
+            result=classic.calculate_import(self.db_path,selected['id'],self.nexi_account,restore=restore)
             self.nexi_result=result
+            self.nexi_dirty=False
             self.calculo_ejecutado=True
             self.modelo_tab.mostrar_nexi(True)
             self.table_combo.configure(values=list(TABLES))
@@ -204,9 +215,14 @@ class FlujoNexiMixin:
                              ('p2_totales',totals),('estado_matriz',result['estado_resultados']),
                              ('resumen_nexi',accounting)):
                 self.populate_tree(key,rows)
+            for key,rows in (('proceso1',resources),('proceso2_produccion',activities),('proceso2_soporte',[]),
+                             ('hoja',objects),('estado',result['estado_resultados'])):
+                self.populate_tree(key,rows)
+            self.nexi_matrices(result)
             self.clear_dashboard_chart()
             self.set_dashboard_kpis({})
             self.update_dashboard_insights({})
+            self.nexi_dashboard_summary(result)
             self.dashboard_header_status.configure(text='Calculado · Nexi',bg='#0F766E')
             self.dashboard_period_label.configure(text=f'{selected["empresa"]} · {result["periodo"]} · {result["moneda"]}')
             self.dashboard_message.configure(text='Costos del modelo de la plantilla importada.')
@@ -225,7 +241,8 @@ class FlujoNexiMixin:
     def show_modules_screen(self):
         if not self.nexi_selection:
             return super().show_modules_screen()
-        excluded={'Evolución','Agente','Propuestas'}
+        from .agente_tab import TITULO_PESTANA
+        excluded={'Evolución',TITULO_PESTANA}
         excluded.update(title for _,title in self.module_tabs if 'evoluci' in title.casefold() or 'agente' in title.casefold())
         tabs=[(tab,title) for tab,title in self.module_tabs if title not in excluded]
         if not any(node['type']=='AC' for node in self.nexi_selection['modelo']['nodes']):
@@ -237,7 +254,7 @@ class FlujoNexiMixin:
             self.notebook.add(tab,text=title)
         self.navegacion.configure(values=['Pantalla inicial',*(title for _,title in tabs)])
         self.back_home_button.grid()
-        self.mostrar_controles_simulacion(False)
+        self.mostrar_controles_simulacion(True)
         self.notebook.hide(self.home_tab)
         self.notebook.select(tabs[0][0])
         self.sincronizar_navegacion()
@@ -258,6 +275,7 @@ class FlujoNexiMixin:
         label=self.table_var.get()
         sheet=TABLES.get(label,label)
         ident=self.nexi_selection['id']
+        self.refresh_nexi_marks()
         if sheet=='Inventarios':
             rows=[row for row in classic.input_rows(self.db_path,ident,'Datos fuente ABC')
                   if 'inventario' in row.get('Referencia','').casefold()]
@@ -269,17 +287,18 @@ class FlujoNexiMixin:
             rows=self.nexi_kardex_rows()
         else:
             rows=classic.input_rows(self.db_path,ident,sheet)
+            rows=[{**row,'_hoja':sheet,'_indice':i} for i,row in enumerate(rows)]
         if sheet=='Kardex' and not rows:
             text='Esta plantilla no registra movimientos de existencias. Añada la hoja Compras con movimientos reales o importe un Excel maestro.'
         elif not rows:
             text='Sin registros para este modelo y periodo. Complete los datos aplicables en el Excel y vuelva a importarlo.'
         else:
-            text=f'{label} · {len(rows)} registros. Puede consultar la procedencia o editar la plantilla y volver a importarla.'
+            text=f'{label} · {len(rows)} registros. Use el ojo para consultar detalles y el lápiz para simular valores numéricos; después ejecute nuevos cálculos.'
         self.datos_info_var.set(text)
-        self.populate_tree('datos',rows[:500] if rows else [{'Estado':text}])
+        self.populate_tree('datos',rows if rows else [{'Estado':text}])
 
     def output_nexi(self, kind):
-        if not self.nexi_result:
+        if not self.nexi_result or self.nexi_dirty:
             messagebox.showwarning('Reportes','Ejecute el costeo importado antes de generar un reporte.',parent=self)
             return
         from ..nexobot import dashboard, exports
@@ -289,6 +308,7 @@ class FlujoNexiMixin:
         try:
             if kind=='xlsx':
                 exports.export_excel(path,self.nexi_result)
+                classic.export_inputs(self.db_path,self.nexi_selection['id'],folder/'Entradas_simulacion.xlsx',self.nexi_account)
             elif kind=='docx':
                 exports.export_word(path,self.nexi_result,self.nexi_selection['empresa'])
             else:

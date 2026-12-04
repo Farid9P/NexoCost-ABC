@@ -1,5 +1,5 @@
 """Chat contextual disponible desde cualquier módulo del motor compatible."""
-import json
+from sqlite3 import Error as DatabaseError
 from time import perf_counter
 from pathlib import Path
 import tkinter as tk
@@ -21,7 +21,7 @@ def active_context(app):
                 'asignaciones':result.get('asignaciones',[]),'gastos':result.get('gastos',[]),
                 'nota':'Use los resultados del modelo importado y sus supuestos aprobados.'}
     from ..costing_views import estado_publico
-    payload=getattr(app,'analisis_payload',None) or {}
+    payload=(getattr(app,'analisis_payload',None) or {}) if getattr(app,'calculo_ejecutado',True) else {}
     return {'nombre_registrado':getattr(app,'nombre_registrado',''),'periodo':app.analisis,'hoja_costos':payload.get('hoja',[]),
             'estado_resultados':estado_publico(payload.get('estado',[])),
             'actividades':payload.get('costos_actividad',[]),'alertas':payload.get('alertas',[]),
@@ -30,54 +30,72 @@ def active_context(app):
             'regla_del_caso':'Modelo compatible: materiales directos al producto; MOD por actividad. El margen bruto del caso incluye todo el costo de fabricación y soporte; no hay resultado operativo sin gastos.'}
 
 
+def analysis_id(app):
+    if selection := getattr(app, 'nexi_selection', None):
+        return f'nexi-{selection["id"]}'
+    if analysis := getattr(app, 'analisis', None):
+        periods = ','.join(f'{year}-{month:02d}' for year, month in analysis['meses'])
+        return f'clasico-{periods}'
+    return 'sin-periodo'
+
+
 def install(app, guide=None, account_root=None, client=None):
     root=account_root or local_root()
     client=client or Client(root)
     requests=Requests()
     window=tk.Toplevel(app);window.withdraw();window.title('NexoBot · Consulta del periodo activo');window.geometry('530x710')
     window.minsize(425,450)
-    chat=ChatView(window,lambda:send(),(lambda:guide(attach=True)) if guide else None,stop=lambda:stop())
+    chat=ChatView(window,lambda:send(),(lambda:guide(attach=True)) if guide else None,stop=lambda:stop(),
+                  transcribe=client.transcribe, on_dictation_done=lambda: usage.configure(text=client.usage_text()))
     chat.pack(fill='both',expand=True,padx=8,pady=8)
     usage=ttk.Label(window,text=client.usage_text(),wraplength=420);usage.pack(padx=10,pady=6)
     path=Path(app.db_path).parent/'conversacion_nexobot.json'
-    history=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+    path.unlink(missing_ok=True)
+    path.with_suffix('.tmp').unlink(missing_ok=True)
+    history = []
     timer=None
-    def context_id():
-        selected=getattr(app,'nexi_selection',None)
-        return f'nexi-{selected["id"]}' if selected else None
+    requested_analysis = None
     def append(role,text,save=True,hour=None):
         hour=hour or (timestamp() if save else None)
         if save:
-            history.append({'role':role,'text':text,'hora':hour,'analisis':context_id()})
-            temporary=path.with_suffix('.tmp');temporary.write_text(json.dumps(history,ensure_ascii=False),encoding='utf-8');temporary.replace(path)
+            history.append({'role':role,'text':text,'hora':hour,'analisis':analysis_id(app)})
         label=(getattr(app,'nombre_registrado','') or 'Tú') if role=='Usuario' else role
         chat.append(role,text,label,hour,announce=save)
-    for message in history:append(message['role'],message['text'],False,message.get('hora'))
     def send():
-        nonlocal timer
+        nonlocal timer, requested_analysis
         if requests.current is not None:return
-        question=chat.entry.get().strip()
+        question=chat.draft().strip()
         if not question:return
-        chat.entry.delete(0,'end');append('Usuario',question)
+        chat.clear_draft();append('Usuario',question)
         started=perf_counter()
+        from ..nexobot.app_context import enrich
         context=active_context(app)
         from ..nexobot.local_answers import answer
-        if getattr(app,'nexi_selection',None):
+        dirty = getattr(app,'nexi_dirty',False) if getattr(app,'nexi_selection',None) else bool(getattr(app,'cambios_pendientes',0))
+        if dirty:
+            append('NexoBot','Hay cambios pendientes de recalcular. Los resultados disponibles corresponden a la última ejecución; pulse Ejecutar nuevos cálculos para actualizarlos.')
+            local=None
+        elif getattr(app,'nexi_selection',None):
             local=answer(question,app.nexi_result)
         else:
             local=answer(question,{'periodo':(app.analisis or {}).get('titulo','Sin seleccionar'),'moneda':'PEN',
                              'objetos':[{'Objeto':r.get('codigo_producto',r.get('codigo_ot','Objeto')),'Costo total':r['costo_total_ot'],
-                                         'Cantidad':r['cantidad_producida'],'Costo unitario':r['costo_unitario_ot']} for r in context['hoja_costos']]})
+                                         'codigo_ot':r.get('codigo_ot'), 'Cantidad':r['cantidad_producida'],
+                                         'Costo unitario':r['costo_unitario_ot']} for r in context['hoja_costos']],
+                             'estado_resultados':[{'Objeto':r.get('codigo_producto',r.get('codigo_ot','Objeto')),
+                                                   'Ventas':r.get('ventas_netas_soles'),'Margen bruto':r.get('margen_bruto')}
+                                                  for r in context['estado_resultados']]})
         if local:
             append('NexoBot',local)
             return
-        scoped=[message for message in history if message.get('analisis')==context_id()]
+        try:
+            context = enrich(context, app, question)
+        except (OSError, ValueError, DatabaseError) as exc:
+            append('NexoBot', f'No pude leer los datos del análisis activo. {exc}')
+            return
+        requested_analysis = analysis_id(app)
+        scoped=[message for message in history if message.get('analisis')==requested_analysis]
         context['historial']=[{'role':m['role'],'text':m['text'][:450]} for m in scoped[-4:]]
-        for key in ('hoja_costos','estado_resultados','actividades','alertas','ec_ac','ac_oc_produccion','ac_oc_soporte','asignaciones'):
-            rows=context.get(key,[])
-            if len(rows)>50:
-                context[key+'_total_filas']=len(rows)
-                context[key]=rows[:50]
         measure(root,'contexto',started)
         chat.working('Analizando la consulta')
         requests.start(lambda request,publish:client.ask(question,context,request_state=request,
@@ -100,6 +118,11 @@ def install(app, guide=None, account_root=None, client=None):
     def poll():
         nonlocal timer
         timer=None
+        if requested_analysis != analysis_id(app):
+            if requests.cancel():
+                chat.working()
+                append('NexoBot','El periodo cambió durante la consulta. Envía la pregunta de nuevo para usar los datos actuales.')
+            return
         requests.drain(chat.preview,finished)
         if requests.current is not None:
             timer=window.after(50,poll)
@@ -116,6 +139,7 @@ def install(app, guide=None, account_root=None, client=None):
 
     def close():
         chat.stop_audio()
+        chat.cancel_dictation()
         stop(False)
         window.withdraw()
 

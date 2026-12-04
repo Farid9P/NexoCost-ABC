@@ -1,4 +1,4 @@
-"""Pestaña "Agente IA Finanzas" de la ventana principal.
+"""Pestaña Preguntas Frecuentes de la ventana principal.
 
 El agente es de solo lectura: esta pestaña no tiene botones que guarden,
 importen, calculen ni generen archivos.
@@ -12,7 +12,7 @@ from tkinter import ttk
 
 from ..agente_ia import AVISO_SOLO_LECTURA, AgenteFinanzas
 
-TITULO_PESTANA = "Agente IA Finanzas"
+TITULO_PESTANA = "Preguntas Frecuentes"
 EJEMPLO = "¿Cuál es el producto con más ventas?"
 TITULOS = {"PREGUNTA INTERPRETADA", "RESPUESTA", "PEDIDO DE CAMBIO NO PERMITIDO", "NO LOGRÉ INTERPRETAR LA PREGUNTA",
            "ALERTAS DEL DASHBOARD"}
@@ -26,13 +26,13 @@ class PestanaAgente:
 
         from .pagina import agregar_pagina
 
-        pagina, tab = agregar_pagina(notebook, "Agente IA", min_alto=640)
-        app.module_tabs.append((pagina, "Agente IA"))
+        pagina, tab = agregar_pagina(notebook, TITULO_PESTANA, min_alto=640)
+        app.module_tabs.append((pagina, TITULO_PESTANA))
         self.tab = pagina
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(3, weight=1)
 
-        ttk.Label(tab, text="Agente IA de Finanzas y Contabilidad", style="Subtitle.TLabel",
+        ttk.Label(tab, text=TITULO_PESTANA, style="Subtitle.TLabel",
                   font=("Segoe UI", 12, "bold")).grid(row=0, column=0, sticky=tk.W)
         ttk.Label(tab, text=AVISO_SOLO_LECTURA, style="Subtitle.TLabel", wraplength=1100).grid(
             row=1, column=0, sticky=tk.W, pady=(2, 8))
@@ -144,14 +144,14 @@ class PestanaAgente:
         try:
             resultado = self.agente.consultar(pregunta, responder=responder)
             self._mostrar(f"Pregunta original: {pregunta}\n\n" + resultado.texto())
-            self.app.status_text.set("Agente IA: pregunta interpretada (solo lectura).")
+            self.app.status_text.set("Preguntas Frecuentes: pregunta interpretada.")
         except Exception as exc:
             self._mostrar(f"No se pudo procesar la pregunta: {exc}")
 
     def propuestas(self) -> None:
         try:
             self._mostrar(self.agente.propuestas_texto())
-            self.app.status_text.set("Agente IA: propuestas de mejora generadas (no se aplicó ningún cambio).")
+            self.app.status_text.set("Preguntas Frecuentes: propuestas de mejora generadas.")
         except Exception as exc:
             self._mostrar(f"No se pudieron generar las propuestas: {exc}")
 

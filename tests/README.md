@@ -1,5 +1,14 @@
 # Pruebas funcionales
 
+Recuperacion de funciones clasicas en Nexi y contexto de NexoBot:
+
+```text
+python -B -m unittest tests.test_nexi_recovered tests.test_nexi_classic tests.test_redisenio_objetos tests.test_correcciones_costeo tests.test_integridad_entradas -v
+```
+
+Comprueba edicion, recalculo, copia de entradas, restauracion, aislamiento, matrices,
+detalles, propuesta editable, informe reproducible y contexto de consultas con cambios.
+
 Las pruebas ejecutables viven en `app/tests_runner.py`.
 
 Comando:

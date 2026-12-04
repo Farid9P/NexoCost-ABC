@@ -1,3 +1,5 @@
+Recuperacion funcional del 3 de diciembre de 2026: las plantillas Nexi ofrecen Ver calculos, matrices, simulacion de entradas, recalculo, restablecimiento, comparacion, propuestas editables e informe de pruebas. Los cambios se guardan separados por importacion y no alteran el Excel fuente. NexoBot consulta resultados, formulas, propuestas, entradas, supuestos y cambios del analisis activo. Mantener la compatibilidad de los doce meses de Frenosa.
+
 Actualizacion de configuracion IA (2 de diciembre de 2026): presupuesto de referencia sin bloqueo, aviso al 80 % y gasto mensual estimado visible. La clave se configura fuera de la interfaz con `python -m app.nexobot.configure_key` y permanece en Credenciales de Windows. No se reduce capacidad por gasto ni se presenta el contador local como factura sincronizada de OpenAI.
 
 Actualizacion NexoBot y multiempresa (prevalece sobre las restricciones historicas a un solo modelo):

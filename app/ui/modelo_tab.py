@@ -67,7 +67,7 @@ class ModeloTab:
             caption.configure(text='Datos, reglas y resultados de la plantilla importada.'
                               if activo else legacy)
         for button in self.botones.values():
-            button.configure(state='disabled' if activo else 'normal')
+            button.configure(state='normal')
         if activo:
             self.resumen_nexi.pack(fill='x',pady=6)
         else:

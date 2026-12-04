@@ -8,7 +8,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import openpyxl
-from ..nexobot.accounts import Accounts, read_state, save_state, migrate_legacy
+from ..nexobot.accounts import Accounts, read_preparation, read_state, save_state, migrate_legacy, purge_old_conversations
 from ..nexobot.client import Client
 from ..nexobot.model import validate_model
 from ..nexobot.source_profile import READING_VERSION
@@ -84,7 +84,9 @@ class NexoApp(BaseWindow):
         try:
             name=self.fields['Usuario'].get();password=self.fields['Contraseña'].get()
             self.account=(self.accounts.register(name,password,self.fields['Empresa'].get(),self.fields['Rubro'].get()) if register else self.accounts.login(name,password))
-            self.folder=self.accounts.workspace(self.account);self.state_data=read_state(self.folder)
+            self.folder = self.accounts.workspace(self.account)
+            purge_old_conversations(self.folder)
+            self.state_data = read_state(self.folder)
             self.legacy()
             self.clear()
         except Exception as exc:messagebox.showerror('Acceso',str(exc),parent=(self.guide or self))
@@ -140,7 +142,9 @@ class NexoApp(BaseWindow):
         self.diagram_view.pack(fill='both',expand=True,pady=8)
         self.diagram=self.diagram_view.canvas
         self.chat=ChatView(sidebar,self.send,lambda:self.guard(self.attach,replace=True),
-                           self.state_data.get('voz',False),self.save_voice,self.stop_analysis)
+                           self.state_data.get('voz',False),self.save_voice,self.stop_analysis,
+                           transcribe=self.client.transcribe,
+                           on_dictation_done=lambda: self.status.configure(text=self.client.usage_text()))
         if DND_FILES:
             self.chat.canvas.drop_target_register(DND_FILES)
             self.chat.canvas.dnd_bind('<<Drop>>',lambda e:self.guard(lambda:self.attach(self.tk.splitlist(e.data)),replace=True))
@@ -292,7 +296,7 @@ class NexoApp(BaseWindow):
             self.state_data=fresh_state(previous,same_costing=True)
             self.state_data['mensajes']=previous['mensajes']
             self.state_data['context_start']=len(previous['mensajes'])
-            self.question.delete(0,'end')
+            self.chat.clear_draft()
             self.route.set('')
             self.diagram_view.set_model(None)
             for page in self.results.tabs():
@@ -707,10 +711,10 @@ class NexoApp(BaseWindow):
 
     def send(self,web=False,question_override=None,purpose=None):
         if self.busy:return
-        question=question_override or self.question.get().strip() or ('Busque información pública de esta empresa y cite las fuentes.' if web else '')
+        question=question_override or self.chat.draft().strip() or ('Busque información pública de esta empresa y cite las fuentes.' if web else '')
         if not question:return
         if not question_override:
-            self.question.delete(0,'end');self.append('Usuario',question)
+            self.chat.clear_draft();self.append('Usuario',question)
         if not question_override and not web:
             resolved=self.handle_local_choice(question)
             if resolved is True:
@@ -763,6 +767,8 @@ class NexoApp(BaseWindow):
         def query(request,publish):
             started=perf_counter()
             context=compact_context(account,state,purpose,question)
+            from ..nexobot.app_context import HELP
+            context['ayuda_aplicacion']=HELP
             measure(root,'contexto',started)
             context['simulacion_solicitada']=scenario_requested
             result=client.ask(question,context,[image] if image else [],web,
@@ -1502,7 +1508,7 @@ class NexoApp(BaseWindow):
         window=tk.Toplevel(self.guide or self);window.title('Proyectos y versiones')
         box=ttk.Combobox(window,values=[label for label,p in choices],state='readonly',width=80);box.pack(padx=20,pady=20);box.current(0)
         def choose():
-            self.state_data=json.loads(choices[box.current()][1].read_text(encoding='utf-8'));self.persist();window.destroy();self.workspace()
+            self.state_data=read_preparation(choices[box.current()][1]);self.persist();window.destroy();self.workspace()
         ttk.Button(window,text='Abrir',command=choose).pack(pady=12)
 
     def open_history(self):
@@ -1667,6 +1673,7 @@ class NexoApp(BaseWindow):
         chat=getattr(self,'chat',None)
         if chat is not None and chat.winfo_exists():
             chat.stop_audio()
+            chat.cancel_dictation()
 
     def close_guide(self):
         self.stop_audio()
@@ -1709,6 +1716,7 @@ class NexoApp(BaseWindow):
         if self.classic:
             self.classic.destroy()
             self.classic=None
+        self.state_data = {}
         self.login_screen()
         self.deiconify()
 

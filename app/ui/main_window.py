@@ -90,7 +90,8 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
         self.title(APP_TITLE)
         self.geometry("1280x780")
         self.minsize(1080, 680)
-        self.after(0, self.maximize_window)
+        maximize_timer = self.after(0, self.maximize_window)
+        self.bind('<Destroy>', lambda event: self.after_cancel(maximize_timer) if event.widget is self else None, add='+')
         self.db_path = Path(db_path)
         self.reports_dir = self.db_path.parent / "reports"
         self.excel_path = tk.StringVar(value="")
@@ -942,7 +943,7 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
                 return
 
     def populate_tree(self, key: str, rows: list[dict]) -> None:
-        if key == 'estado': rows = estado_publico(rows)
+        if key == 'estado' and not getattr(self,'nexi_selection',None): rows = estado_publico(rows)
         tree = self.trees.get(key)
         if tree is None:
             return

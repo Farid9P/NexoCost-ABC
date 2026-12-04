@@ -28,6 +28,14 @@ REQUIRED = {
 }
 INPUT_SHEETS = ('Identidad','Periodo','Recursos','Centros','Actividades','Objetos','Inductores','Gastos',
                 'Procedencia','Supuestos ABC','Relaciones ABC','Datos fuente ABC','Observaciones fuente','Compras')
+PURCHASE_FIELDS = ('cantidad', 'costo_unitario_soles', 'importe_soles',
+                   'precio_unitario_con_igv', 'igv_pct', 'flete_soles')
+
+
+def editable_fields(sheet):
+    from .mappings import FIELDS
+
+    return PURCHASE_FIELDS if sheet == 'Compras' else FIELDS.get(sheet, ())
 
 
 def is_template(sheetnames):
@@ -214,6 +222,9 @@ CREATE TABLE IF NOT EXISTS nexi_calculos (
     importacion INTEGER PRIMARY KEY REFERENCES nexi_importaciones(id),
     fecha TEXT NOT NULL, resultado TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS nexi_simulaciones (
+    importacion INTEGER PRIMARY KEY, plantilla BLOB NOT NULL, cambios TEXT NOT NULL
+);
 """
 
 
@@ -260,20 +271,114 @@ def imports(db, account=None):
 
 
 def input_rows(db, ident, name):
-    with connection(db) as conn:
-        rows=conn.execute('SELECT datos FROM nexi_filas WHERE importacion=? AND hoja=? ORDER BY ordinal',(ident,name))
-        return [json.loads(row[0]) for row in rows]
+    return input_tables(db, ident, (name,))[name]
 
 
-def calculate_import(db, ident, account=None):
+def input_tables(db, ident, names):
     with connection(db) as conn:
+        conn.executescript(SCHEMA)
+        simulation = conn.execute('SELECT plantilla FROM nexi_simulaciones WHERE importacion=?', (ident,)).fetchone()
+        tables = {}
+        for name in names:
+            if not simulation or name == 'Periodo':
+                rows = conn.execute('SELECT datos FROM nexi_filas WHERE importacion=? AND hoja=? ORDER BY ordinal', (ident, name))
+                tables[name] = [json.loads(row[0]) for row in rows]
+    if simulation and len(tables) < len(names):
+        book = openpyxl.load_workbook(BytesIO(simulation[0]), read_only=True)
+        try:
+            tables.update({name: _records(book, name) if name in book else [] for name in names if name not in tables})
+        finally:
+            book.close()
+    return tables
+
+
+def calculate_import(db, ident, account=None, *, restore=False):
+    with connection(db) as conn:
+        conn.executescript(SCHEMA)
+        conn.execute('BEGIN IMMEDIATE')
         row=conn.execute("""SELECT * FROM nexi_importaciones WHERE id=? AND (? IS NULL OR cuenta=?)""",
                          (ident,account,account)).fetchone()
         if row is None:
             raise ValueError('No se encontró la importación de la cuenta actual.')
-        result=load_and_calculate(BytesIO(row['plantilla']),{'id':row['cuenta']},row['proyecto'],
-                                  row['version'],json.loads(row['modelo']))
+        simulation=conn.execute('SELECT plantilla FROM nexi_simulaciones WHERE importacion=?',(ident,)).fetchone()
+        data = simulation[0] if simulation and not restore else row['plantilla']
+        result = calculate_workbook(data, row)
+        if restore:
+            conn.execute('DELETE FROM nexi_simulaciones WHERE importacion=?', (ident,))
         conn.execute("""INSERT INTO nexi_calculos VALUES (?,?,?)
             ON CONFLICT(importacion) DO UPDATE SET fecha=excluded.fecha,resultado=excluded.resultado""",
                      (ident,datetime.now().isoformat(timespec='seconds'),dump(result)))
         return result
+
+
+def calculate_workbook(data, record):
+    from ..kardex_compras import valorizar
+
+    book = openpyxl.load_workbook(BytesIO(data), read_only=True)
+    try:
+        if 'Compras' in book:
+            movements = _records(book, 'Compras')
+            validate_movements(movements, read_period(book))
+            errors = [f'{item.item_codigo}: {warning}' for item in valorizar(movements)
+                      for warning in (item.avisos or ([] if item.cuadra else ['El kardex no concilia.']))]
+            if errors:
+                raise ValueError('Corrija la hoja Compras antes de calcular:\n' + '\n'.join(errors))
+    finally:
+        book.close()
+    return load_and_calculate(BytesIO(data), {'id': record['cuenta']}, record['proyecto'],
+                              record['version'], json.loads(record['modelo']))
+
+
+def simulation_changes(db,ident):
+    with connection(db) as conn:
+        conn.executescript(SCHEMA)
+        row=conn.execute('SELECT cambios FROM nexi_simulaciones WHERE importacion=?',(ident,)).fetchone()
+        return json.loads(row[0]) if row else []
+
+
+def edit_input(db,ident,sheet,index,field,value,account=None):
+    if field not in editable_fields(sheet):raise ValueError('Solo se pueden simular datos numéricos de entrada.')
+    value=number(value,field,allow_zero=not(sheet=='Objetos' and field=='cantidad'))
+    with connection(db) as conn:
+        conn.executescript(SCHEMA)
+        conn.execute('BEGIN IMMEDIATE')
+        original=conn.execute('SELECT * FROM nexi_importaciones WHERE id=? AND (? IS NULL OR cuenta=?)',(ident,account,account)).fetchone()
+        if original is None:raise ValueError('Importación ajena a la cuenta actual.')
+        previous=conn.execute('SELECT * FROM nexi_simulaciones WHERE importacion=?',(ident,)).fetchone()
+        book=openpyxl.load_workbook(BytesIO(previous['plantilla'] if previous else original['plantilla']))
+        try:
+            worksheet = book[sheet]
+            headers = [c.value for c in worksheet[1]]
+            records = [row for row in worksheet.iter_rows(min_row=2)
+                       if any(cell.value not in (None, '') for cell in row)]
+            if not 0 <= index < len(records) or field not in headers:
+                raise ValueError('Registro no encontrado.')
+            cell = records[index][headers.index(field)]
+            if cell.value == float(value):
+                return
+            changes=json.loads(previous['cambios']) if previous else []
+            changes.append({'Hoja':sheet,'Fila':cell.row,'Campo':field,'Original':cell.value,'Nuevo':str(value), '_indice':index})
+            cell.value=float(value)
+            # Se pueden ajustar varios porcentajes antes de validar el reparto al recalcular.
+            inspect(book,account)
+            buffer=BytesIO();book.save(buffer)
+        finally:book.close()
+        conn.execute('INSERT INTO nexi_simulaciones VALUES (?,?,?) ON CONFLICT(importacion) DO UPDATE SET plantilla=excluded.plantilla,cambios=excluded.cambios',
+                     (ident,buffer.getvalue(),dump(changes)))
+
+
+def restore_inputs(db,ident,account=None):
+    with connection(db) as conn:
+        conn.executescript(SCHEMA)
+        if not conn.execute('SELECT 1 FROM nexi_importaciones WHERE id=? AND (? IS NULL OR cuenta=?)',(ident,account,account)).fetchone():
+            raise ValueError('Importación ajena a la cuenta actual.')
+        conn.execute('DELETE FROM nexi_simulaciones WHERE importacion=?',(ident,))
+
+
+def export_inputs(db,ident,path,account=None):
+    with connection(db) as conn:
+        conn.executescript(SCHEMA)
+        row=conn.execute('SELECT plantilla FROM nexi_importaciones WHERE id=? AND (? IS NULL OR cuenta=?)',(ident,account,account)).fetchone()
+        if row is None:raise ValueError('Importación ajena a la cuenta actual.')
+        edited=conn.execute('SELECT plantilla FROM nexi_simulaciones WHERE importacion=?',(ident,)).fetchone()
+        Path(path).write_bytes(edited[0] if edited else row[0])

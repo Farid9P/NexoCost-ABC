@@ -2,6 +2,7 @@
 import json
 import sqlite3
 from .storage import connection
+from .accounts import read_preparation, write_preparation
 from datetime import datetime
 from pathlib import Path
 import uuid
@@ -19,9 +20,7 @@ def save_run(folder,project,version,model,path,result):
 def save_version(folder,state):
     path=Path(folder)/state['project']/str(state['version'])/'preparacion.json'
     path.parent.mkdir(parents=True,exist_ok=True)
-    temporary=path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(state,ensure_ascii=False,indent=2),encoding='utf-8')
-    temporary.replace(path)
+    write_preparation(path, state)
 
 
 def next_version(folder,project,current=0):
@@ -34,7 +33,7 @@ def next_version(folder,project,current=0):
 def versions(folder):
     results=[]
     for p in Path(folder).glob('*/*/preparacion.json'):
-        state=json.loads(p.read_text(encoding='utf-8'))
+        state=read_preparation(p)
         results.append((f'{state.get("model",{}).get("name","Proyecto")} · v{state["version"]} · {state["project"][:8]}',p))
     return results
 

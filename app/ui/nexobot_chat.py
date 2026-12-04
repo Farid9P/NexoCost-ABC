@@ -1,12 +1,15 @@
 """Conversación reutilizable en la preparación y en el sistema clásico."""
 from collections import deque
 from datetime import datetime
+import re
 import subprocess
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font, ttk
 
 from ..constants import RESOURCE_DIR
+from ..nexobot.dictation import record_microphone
+from ..nexobot.requests import Requests
 
 
 NAVY = "#082858"
@@ -14,6 +17,7 @@ TEAL = "#00A889"
 BACKGROUND = "#F3F7F9"
 MUTED = "#5B6878"
 AVATARS = RESOURCE_DIR / "parte_visual" / "NEXI" / "avatares_web"
+BOLD = re.compile(r'\*\*([^*\n]+)\*\*')
 
 
 class SpeechPlayback:
@@ -80,7 +84,7 @@ class SpeechPlayback:
 
 
 class ChatView(tk.Frame):
-    def __init__(self, parent, send, attach=None, voice=False, save_voice=None, stop=None):
+    def __init__(self, parent, send, attach=None, voice=False, save_voice=None, stop=None, *, transcribe=None, on_dictation_done=None):
         super().__init__(parent, bg=BACKGROUND)
         self.images = {}
         self.bubbles = []
@@ -89,11 +93,20 @@ class ChatView(tk.Frame):
         self.audio_queue = deque()
         self.animation_timer = self.audio_timer = self.scroll_timer = None
         self.resize_timer = None
+        self.transcript_width = None
+        self.message_font = font.Font(root=self, family='Segoe UI', size=10)
+        self.bold_font = self.message_font.copy()
+        self.bold_font.configure(weight='bold')
         self.preview_row = None
         self.preview_text = None
         self.last_reply = ""
         self.voice = tk.BooleanVar(self, voice)
         self.save_voice = save_voice
+        self.transcribe = transcribe
+        self.on_dictation_done = on_dictation_done
+        self.dictation = Requests()
+        self.dictation_stop = None
+        self.dictation_timer = None
 
         header = tk.Frame(self, bg=NAVY)
         header.pack(fill="x")
@@ -125,15 +138,39 @@ class ChatView(tk.Frame):
         self.progress.pack(side="left", fill="x", expand=True)
         if stop:
             ttk.Button(self.progress_row, text="Detener análisis", command=stop).pack(side="right", padx=6)
-        composer = tk.Frame(self, bg="white", padx=6, pady=6)
-        composer.pack(fill="x")
+        composer = tk.Frame(self, bg="white", padx=8, pady=7)
+        composer.pack(fill="x", pady=(4, 0))
         self.composer = composer
+        editor = tk.Frame(composer, bg='#F7FAFF', highlightbackground='#B9CBE1', highlightthickness=1)
+        editor.pack(fill='x')
+        self.entry = tk.Text(editor, height=3, width=1, wrap='word', undo=True, padx=8, pady=6,
+                             bd=0, highlightthickness=0, bg='#F7FAFF', fg=NAVY, insertbackground=NAVY,
+                             font=self.message_font)
+        self.entry.pack(side='left', fill='both', expand=True)
+        scrollbar = ttk.Scrollbar(editor, orient='vertical', command=self.entry.yview)
+        scrollbar.pack(side='right', fill='y')
+        self.entry.configure(yscrollcommand=scrollbar.set)
+        self.entry.bind('<FocusIn>', lambda _event: editor.configure(highlightbackground=TEAL))
+        self.entry.bind('<FocusOut>', lambda _event: editor.configure(highlightbackground='#B9CBE1'))
+        self.entry.bind('<Return>', lambda _event: self.send_draft(send))
+        self.entry.bind('<KP_Enter>', lambda _event: self.send_draft(send))
+        self.entry.bind('<Shift-Return>', self.newline)
+        self.entry.bind('<Shift-KP_Enter>', self.newline)
+
+        actions = tk.Frame(composer, bg='white')
+        actions.pack(fill='x', pady=(6, 0))
         if attach:
-            ttk.Button(composer, text="Adjuntar Excel", command=attach).pack(side="left", padx=(0, 4))
-        self.entry = ttk.Entry(composer)
-        self.entry.pack(side="left", fill="x", expand=True)
-        self.entry.bind("<Return>", lambda _e: send())
-        ttk.Button(composer, text="Enviar", command=send).pack(side="left", padx=(5, 0))
+            ttk.Button(actions, text='Adjuntar Excel', command=attach).pack(side='left', padx=(0, 4))
+        self.send_button = ttk.Button(actions, text='Enviar', command=lambda: self.send_draft(send))
+        self.send_button.pack(side='right')
+        self.mic_button = ttk.Button(actions, text='🎙 Dictar', command=self.start_dictation)
+        self.stop_dictation_button = ttk.Button(actions, text='■ Detener', command=self.finish_dictation)
+        if transcribe is not None:
+            self.mic_button.pack(side='left')
+        self.composer_status = tk.Label(composer, text='Enter para enviar · Shift + Enter para una línea nueva',
+                                        bg='white', fg=MUTED, font=('Segoe UI', 9), anchor='w', justify='left')
+        self.composer_status.pack(fill='x', pady=(4, 0))
+        composer.bind('<Configure>', lambda event: self.composer_status.configure(wraplength=max(100, event.width - 16)))
         audio = tk.Frame(self, bg=BACKGROUND)
         audio.pack(fill="x")
         ttk.Checkbutton(audio, text="Leer respuestas en voz alta", variable=self.voice,
@@ -142,6 +179,100 @@ class ChatView(tk.Frame):
         self.stop_audio_button = ttk.Button(audio, text="Detener audio", command=self.stop_audio)
         self.voice_status = tk.Label(self, bg=BACKGROUND, fg=MUTED, font=("Segoe UI", 9))
         self.voice_status.pack(fill="x")
+
+    def draft(self):
+        return self.entry.get('1.0', 'end-1c')
+
+    def clear_draft(self):
+        self.entry.delete('1.0', 'end')
+        self.entry.edit_reset()
+
+    def send_draft(self, send):
+        if not self.activity and self.dictation.current is None and self.draft().strip():
+            send()
+        return 'break'
+
+    def newline(self, _event):
+        if not self.activity:
+            if self.entry.tag_ranges('sel'):
+                self.entry.delete('sel.first', 'sel.last')
+            self.entry.insert('insert', '\n')
+            self.entry.see('insert')
+        return 'break'
+
+    def start_dictation(self):
+        if self.activity or self.dictation.current or self.transcribe is None:
+            return
+        self.stop_audio()
+        stop = self.dictation_stop = threading.Event()
+        transcribe = self.transcribe
+        self.mic_button.pack_forget()
+        self.stop_dictation_button.pack(side='left')
+        self.send_button.state(['disabled'])
+        self.composer_status.configure(text='Abriendo micrófono…')
+
+        def work(request, publish):
+            data, seconds = record_microphone(stop, lambda: publish('Escuchando… Pulsa Detener para transcribir con OpenAI.'))
+            if not stop.is_set():
+                publish('Se alcanzó el máximo de 2 minutos. Pulsa Detener para transcribir.')
+                stop.wait()
+            request.check()
+            publish('Transcribiendo con OpenAI…')
+            return transcribe(data, seconds, request_state=request)
+
+        self.dictation.start(work, self.insert_transcript)
+        self.dictation_timer = self.after(70, self.poll_dictation)
+
+    def finish_dictation(self):
+        if self.dictation_stop is not None:
+            self.dictation_stop.set()
+            self.stop_dictation_button.state(['disabled'])
+            self.composer_status.configure(text='Cerrando el micrófono y preparando la transcripción…')
+
+    def poll_dictation(self):
+        self.dictation_timer = None
+        self.dictation.drain(self.dictation_progress, self.dictation_finished)
+        if self.dictation.current is not None:
+            self.dictation_timer = self.after(70, self.poll_dictation)
+
+    def dictation_progress(self, text):
+        if self.dictation_stop is not None and self.dictation_stop.is_set() and text.startswith('Escuchando'):
+            return
+        if text.startswith('Transcribiendo'):
+            self.stop_dictation_button.state(['disabled'])
+        self.composer_status.configure(text=text)
+
+    def dictation_finished(self, callback, text, error, _started):
+        self.cancel_dictation()
+        if error or not text:
+            self.composer_status.configure(text=error or 'El dictado no produjo texto. Intenta de nuevo.')
+        else:
+            callback(text)
+        if self.on_dictation_done:
+            self.on_dictation_done()
+
+    def insert_transcript(self, text):
+        before = self.draft()
+        separator = '\n' if before and not before.endswith('\n') else ''
+        self.entry.insert('end-1c', separator + text)
+        self.entry.focus_set()
+        self.entry.mark_set('insert', 'end-1c')
+        self.entry.see('insert')
+        self.composer_status.configure(text='Dictado listo. Revisa o edita el mensaje antes de enviarlo.')
+
+    def cancel_dictation(self):
+        self.dictation.cancel()
+        if self.dictation_stop is not None:
+            self.dictation_stop.set()
+            self.dictation_stop = None
+        if self.dictation_timer is not None:
+            self.after_cancel(self.dictation_timer)
+            self.dictation_timer = None
+        self.stop_dictation_button.pack_forget()
+        self.stop_dictation_button.state(['!disabled'])
+        if self.transcribe is not None:
+            self.mic_button.pack(side='left')
+        self.send_button.state(['disabled'] if self.activity else ['!disabled'])
 
     def avatar(self, parent, pose, size, background):
         key = (pose, size)
@@ -159,6 +290,9 @@ class ChatView(tk.Frame):
                         fg=TEAL, font=("Segoe UI", 14, "bold"))
 
     def resize(self, event):
+        if event.width == self.transcript_width:
+            return
+        self.transcript_width = event.width
         self.canvas.itemconfigure(self.body, width=event.width)
         for message in self.bubbles:
             message.configure(width=min(self.wrap(),message.bubble_width))
@@ -176,10 +310,34 @@ class ChatView(tk.Frame):
         for message in self.bubbles:
             self.fit_message(message)
 
-    @staticmethod
-    def fit_message(message):
-        lines = message.count("1.0", "end-1c", "displaylines")
-        message.configure(height=(lines[0] if lines else 0) + 1)
+    def fit_message(self, message):
+        # Text.count(displaylines) can stall on Windows while Tk is laying out a bubble.
+        bold = bool(message.tag_ranges('respuesta_clave'))
+        measure = self.bold_font.measure if bold else self.message_font.measure
+        width = max(1, int(message.cget('width')) * self.message_font.measure('0') - 8)
+        text = message.get('1.0', 'end-1c')
+        if getattr(message, 'last_layout', None) == (width, text, bold):
+            return
+        message.last_layout = (width, text, bold)
+        space_width = measure(' ')
+        height = 0
+        for paragraph in text.split('\n'):
+            height += 1
+            used = 0
+            for word in paragraph.split(' '):
+                pixels = measure(word)
+                space = space_width if used else 0
+                if used and used + space + pixels > width:
+                    height += 1
+                    used = 0
+                    space = 0
+                if pixels > width:
+                    extra, pixels = divmod(pixels - 1, width)
+                    height += extra
+                    pixels += 1
+                used += space + pixels
+        if height != int(message.cget('height')):
+            message.configure(height=max(1,height))
 
     def scroll(self, event):
         self.canvas.yview_scroll(-int(event.delta / 120), "units")
@@ -188,9 +346,9 @@ class ChatView(tk.Frame):
     def append(self, role, text, label=None, timestamp=None, announce=False):
         row, message = self.bubble(role, text, label, timestamp)
         if role == "NexoBot":
-            self.last_reply = text
+            self.last_reply = BOLD.sub(r'\1', text)
             if announce and self.voice.get():
-                self.read(text)
+                self.read(self.last_reply)
         return row, message
 
     def bubble(self, role, text, label=None, timestamp=None):
@@ -206,11 +364,19 @@ class ChatView(tk.Frame):
                            font=("Segoe UI", 9, "bold"))
         heading.pack(anchor="w")
         message = tk.Text(card, bg=background, fg=NAVY, bd=0, highlightthickness=0,
-                          width=self.wrap(), height=1, wrap="word", font=("Segoe UI", 10),
+                          width=self.wrap(), height=1, wrap="word", font=self.message_font,
                           selectbackground=NAVY, selectforeground="white", cursor="xterm", exportselection=False)
+        message.is_reply = role == 'NexoBot'
+        message.tag_configure('respuesta_clave', font=self.bold_font)
         self.set_message(message, text)
         message.pack(anchor="w", pady=(2, 0))
-        message.bind("<Configure>", lambda _e: self.fit_message(message))
+        def fit_on_width_change(event):
+            if event.width != getattr(message, 'measured_width', None):
+                message.measured_width = event.width
+                self.queue_reflow()
+
+        message.bind('<Configure>', fit_on_width_change)
+        self.queue_reflow()
         message.bind("<Control-c>", lambda _e: self.copy_selection(message))
         stamp = tk.Label(card, text=timestamp or "", bg=background, fg=MUTED, font=("Segoe UI", 8))
         if timestamp:
@@ -223,10 +389,16 @@ class ChatView(tk.Frame):
         return row, message
 
     def set_message(self,message,text):
-        self.set_width(message,text)
+        self.set_width(message, BOLD.sub(r'\1',text) if message.is_reply else text)
         message.configure(state="normal")
         message.delete("1.0", "end")
-        message.insert("1.0", text)
+        end = 0
+        if message.is_reply:
+            for match in BOLD.finditer(text):
+                message.insert('end-1c', text[end:match.start()], ())
+                message.insert('end-1c', match[1], 'respuesta_clave')
+                end = match.end()
+        message.insert('end-1c', text[end:], ())
         message.configure(state="disabled")
 
     def set_width(self,message,text):
@@ -244,14 +416,7 @@ class ChatView(tk.Frame):
         if self.preview_row is None:
             self.preview_row, self.preview_text = self.bubble("NexoBot", text)
         else:
-            prior = self.preview_text.get("1.0", "end-1c")
-            if text.startswith(prior):
-                self.set_width(self.preview_text,text)
-                self.preview_text.configure(state="normal")
-                self.preview_text.insert("end-1c", text[len(prior):])
-                self.preview_text.configure(state="disabled")
-            else:
-                self.set_message(self.preview_text, text)
+            self.set_message(self.preview_text, text)
         self.fit_message(self.preview_text)
         if self.scroll_timer is None:
             self.scroll_timer = self.after_idle(self.scroll_to_end)
@@ -269,13 +434,18 @@ class ChatView(tk.Frame):
         self.bubbles.clear()
         self.last_reply = ""
         self.stop_audio()
+        self.cancel_dictation()
 
     def working(self, stage=None):
         if self.animation_timer is not None:
             self.after_cancel(self.animation_timer)
             self.animation_timer = None
         self.activity = stage
-        self.entry.state(["disabled"] if stage else ["!disabled"])
+        if stage and self.dictation.current:
+            self.cancel_dictation()
+        self.entry.configure(state='disabled' if stage else 'normal')
+        for button in (self.send_button, self.mic_button):
+            button.state(['disabled'] if stage else ['!disabled'])
         if stage:
             self.progress_row.pack(fill="x", before=self.composer)
             self.animate(0, stage)
@@ -300,7 +470,7 @@ class ChatView(tk.Frame):
             self.save_voice(self.voice.get())
 
     def read(self, text):
-        if not text:
+        if not text or self.dictation.current is not None:
             return
         self.audio_queue.append(text)
         if self.audio_timer is None:
@@ -340,6 +510,7 @@ class ChatView(tk.Frame):
         self.stop_audio_button.pack_forget()
 
     def destroy(self):
+        self.cancel_dictation()
         self.stop_audio()
         for timer in (self.animation_timer, self.scroll_timer, self.resize_timer):
             if timer is not None:
