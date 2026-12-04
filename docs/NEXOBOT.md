@@ -25,6 +25,14 @@ El flujo de maestros conserva sus controles anteriores, incluidos análisis de v
 meses y dashboard clásico. Las plantillas Nexi mantienen su cobertura de origen;
 no se inventa una evolución mensual a partir de un importe anual agregado.
 
+La lista de archivos cargados en Inicio empieza vacía al iniciar sesión. **Historial
+de importaciones** permite volver a cargar maestros o plantillas de la cuenta.
+**Quitar archivos cargados** retira la selección activa y conserva las importaciones,
+ejecuciones y simulaciones guardadas. Desde **Reportes** se elige la carpeta de cada
+exportación; los nombres repetidos reciben un sufijo numérico.
+El comparativo de **Evolución** y el Excel de análisis incluyen los meses cargados.
+Usan los resultados de la ejecución activa y los valores importados de los demás meses.
+
 NexoBot recibe ayuda sobre módulos, resultados, fórmulas de asignación, gastos,
 propuestas editadas, entradas, supuestos, procedencia y cambios de simulación del
 análisis activo. Advierte cuando los resultados son anteriores a cambios pendientes.
@@ -134,6 +142,48 @@ una copia independiente. Muestra costo base, costo propuesto y diferencia, conse
 las entradas y resultados en la carpeta escenarios, y mantiene intacta la base.
 Una propuesta no garantiza ahorros ni reemplaza datos pendientes. Si se modifica la
 base, la respuesta contextual deja de usar el escenario anterior hasta recalcularlo.
+
+## Simular periodos futuros
+
+Abra **Simular periodos futuros** desde Inicio después de importar maestros o plantillas de Nexi.
+Elija los datos de origen, la frecuencia y el número de periodos. La proyección empieza tras
+la última cobertura importada de la serie elegida. La base conserva empresa, proyecto,
+definición de modelo, moneda y granularidad. Entre revisiones de una misma cobertura se usa la
+importación más reciente. Las series anuales se proyectan en años. Una base mensual permite
+resultados mensuales, bimestrales, trimestrales, cuatrimestrales, semestrales y anuales.
+Cada simulación admite hasta 60 meses.
+
+- **Manual** toma el último dato comparable y permite editar los supuestos.
+- **Histórica** selecciona un método por entrada entre último dato, promedio reciente, tendencia
+  y estacionalidad cuando hay observaciones suficientes. La aplicación compara el error
+  absoluto medio en cortes de datos pasados. Cuando el horizonte solicitado supera el que
+  se puede validar, la tabla muestra hasta dónde se midió el error. Con menos de cinco datos
+  consecutivos para una entrada se emplea el último dato.
+- **Híbrida** combina esa proyección con ajustes aplicados a los escenarios Favorable y Adverso.
+  Se pueden variar volumen, costos de recursos y precio de venta. **Ajustar por entrada**
+  permite establecer variaciones específicas, incluidos inductores por cantidad de Nexi.
+  Un ajuste individual reemplaza al porcentaje general de la categoría. La base también
+  admite ajustes individuales. Los porcentajes iniciales son ejemplos editables.
+
+El cálculo usa los motores ABC de la aplicación y conserva los inventarios entre periodos.
+Si proyecta movimientos de materias primas con faltantes, la opción **Cubrir faltantes**
+autoriza compras al precio y flete unitario de una compra proyectada previa del mismo
+material y unidad. El resultado detalla esas operaciones. Los faltantes sin una referencia
+válida detienen el cálculo. En el Modelo 1, la opción de costo de ventas requiere que el
+usuario confirme el supuesto y que la cantidad vendida coincida con la producción.
+Las plantillas de Nexi usan el costo de ventas contable proyectado o lo calculan a partir
+de los inventarios y unidades vendidas. Los datos que falten dejan el margen pendiente.
+Para varios meses, el costo unitario se calcula dividiendo el costo acumulado entre la
+producción acumulada.
+
+**Comparar escenarios** muestra los resultados por objeto y periodo y permite exportar el
+Excel con el detalle de validación, compras adicionales, fuentes y variaciones. Los resultados
+se guardan por empresa y modelo o versión en **Simulaciones guardadas**. **Consultar a NexoBot**
+abre la conversación con el diagnóstico o con los resultados de la simulación seleccionada.
+Cuando aplicas filtros de escenario, periodo u objeto, la consulta usa las filas visibles.
+El cálculo local funciona sin conexión. NexoBot necesita conexión para generar comentarios
+y recomendaciones. Más periodos comparables pueden mejorar la proyección y permiten evaluar
+alternativas con mayor evidencia.
 
 ## Compatibilidad con Frenosa
 

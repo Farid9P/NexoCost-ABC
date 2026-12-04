@@ -75,14 +75,15 @@ class PestanaEvolucion:
             tipo_comp = "Trimestral"
         meses_anio = [(p["anio"], p["mes"]) for p in app.meses_cargados if p["anio"] == anio]
         actuales = app.resultados_actuales or {}
-        resultados = ap.resultados_meses(app.db_path, [m for m in meses_anio if m not in actuales])
+        resultados = ap.resultados_meses(app.db_path, [m for m in meses_anio if m not in actuales], simulados=False)
         resultados.update(actuales)
         self.comparativo = ap.comparar_bloques(app.db_path, tipo_comp, anio, resultados=resultados)
         self.titulo.configure(text=f"Evolucion y comparativo — {payload['titulo']}")
         self.info.configure(text=(
             f"Meses del periodo: {payload['texto_meses']}. Comparativo {tipo_comp.lower()} {anio} con los meses cargados "
-            "(los subperiodos sin todos sus meses figuran como 'Incompleto'). Importes = suma de los meses; costo unitario "
-            "y rentabilidad = sobre los totales."))
+            "(los subperiodos sin todos sus meses figuran como 'Incompleto'). "
+            "Los meses fuera del cálculo activo usan sus resultados de importación. "
+            "El costo unitario y la rentabilidad se obtienen de los totales."))
         app._tree_headings=getattr(app,'_tree_headings',{})
         for clave in ('evo_mensual','evo_comparativo'):
             app._tree_headings[clave]={'margen_bruto_pct':'Margen bruto %'}

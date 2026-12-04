@@ -33,14 +33,21 @@ python -m app.main
 
 ## Flujo de uso
 
-1. Abrir la aplicacion: empieza sin archivos cargados.
+1. Abrir la aplicación e iniciar sesión. La lista de archivos cargados comienza vacía. **Historial de importaciones**
+   permite cargar nuevamente los periodos guardados de la cuenta.
 2. *Seleccionar* uno o varios Excel maestros (Ctrl/Shift + clic), por ejemplo `data/frenosa_datos_entrada_abc.xlsx` o los de `data/simulacion_2010/`. Cada archivo es un mes: el sistema lo identifica por su hoja `Periodo`.
 3. *Validar estructura* (valida todos) e *Importar a SQLite* (importa y calcula cada mes).
 4. En *Seleccion del periodo de analisis* elegir el tipo (mensual, bimestral, trimestral, cuatrimestral, semestral, anual) y el periodo. Solo aparecen los tipos posibles con los meses consecutivos cargados (enero y febrero → mensual o bimestral).
 5. Seleccionar `Modelo 1` y presionar `Ejecutar calculo`.
 6. Revisar Datos importados, Proceso 1, Proceso 2 AC-OC (produccion y soporte), hoja de costos, estado de resultados, dashboard y evolucion.
 7. Simular: clic en una celda con lapiz (✎), nuevo valor, *Ejecutar nuevos cálculos*; *Reestablecer valores iniciales* vuelve a los datos de los Excel.
-8. Generar reportes Excel y documentos Word.
+8. En **Reportes**, elegir la carpeta al generar los Excel, Word, el kardex, el dashboard PNG o el informe de pruebas.
+   Si un archivo con el mismo nombre ya existe, la aplicación guarda una copia numerada.
+9. Para planificar, abrir **Simular periodos futuros** en Inicio. Seleccionar el origen,
+   la frecuencia y el método, revisar los supuestos y pulsar **Calcular y guardar simulación**.
+   El módulo compara costo, ventas y margen cuando hay sustento para calcularlos. Permite
+   volver a abrir los escenarios o exportarlos a Excel. Consulta la
+   [guía de proyección y simulaciones](docs/NEXOBOT.md#simular-periodos-futuros).
 
 ## Modelo de costeo
 

@@ -10,6 +10,7 @@ HELP={
     'Hoja de costos':'Consultar el costo total y unitario por objeto. El unitario físico requiere una cantidad física; la unidad global es un agregado.',
     'Estado de resultados':'Consultar ventas, costo de ventas y margen bruto. Otros resultados requieren los gastos correspondientes. Pendiente no equivale a cero.',
     'Simulación':'Editar entradas, pulsar Ejecutar nuevos cálculos y consultar Ver comparación y cambios. Restablecer recupera los valores importados.',
+    'Simular periodos futuros':'Desde Inicio elige una serie de la misma empresa y modelo. Manual repite la base editable, Histórica compara métodos por entradas e Híbrida agrega ajustes. El sistema calcula y guarda los escenarios por separado. Consulta a NexoBot desde la simulación para revisar los supuestos y los datos faltantes.',
     'Propuestas':'Generar un texto base, editarlo y guardar la propuesta. Los ahorros requieren escenarios calculados y supuestos explícitos.',
     'Reportes':'Exportar Excel, Word, gráfico, kardex e informe de pruebas. Las plantillas Nexi también exportan las entradas de simulación.',
     'Kardex':'Promedio ponderado a partir de Compras. Si no existen movimientos reales, el sistema no puede reconstruirlos con saldos agregados.',
@@ -29,6 +30,17 @@ def select_rows(rows,question,limit=50):
     ranked=sorted(enumerate(rows),key=lambda pair:sum(w in normalized(json.dumps(pair[1],ensure_ascii=False,default=str)) for w in words),reverse=True)
     indices={i for i,_ in ranked[:limit]}
     return [r for i,r in enumerate(rows) if i in indices]
+
+
+def projection_sample(rows, question, limit=35):
+    """Mantén juntos los escenarios de cada objeto y periodo al reducir la muestra."""
+    if len(rows) <= limit:
+        return rows
+    groups = {}
+    for row in rows:
+        groups.setdefault((row['periodo'], row['objeto_id']), []).append(row)
+    width = max(map(len, groups.values()))
+    return [row for group in select_rows(list(groups.values()), question, max(1, limit // width)) for row in group]
 
 
 def enrich(context,app,question):

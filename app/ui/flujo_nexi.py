@@ -95,7 +95,7 @@ class FlujoNexiMixin(NexiFunctionsMixin):
                 notes.append(f'{Path(path).name} · {text}')
             except Exception as exc:
                 notes.append(f'{Path(path).name} · {exc}')
-        self.recargar_meses_cargados()
+        self.activar_importaciones(plantillas=selected)
         if selected:
             self.is_excel_imported=True
             self.tipo_analisis_var.set(NEXI_TYPE)
@@ -103,7 +103,8 @@ class FlujoNexiMixin(NexiFunctionsMixin):
         (messagebox.showinfo if selected else messagebox.showerror)('Importar a SQLite','\n'.join(notes),parent=self)
 
     def recargar_meses_cargados(self):
-        self.nexi_imports=classic.imports(self.db_path,self.nexi_account)
+        guardadas = classic.imports(self.db_path, self.nexi_account) if self._plantillas_activas else []
+        self.nexi_imports = [fila for fila in guardadas if fila['id'] in self._plantillas_activas]
         super().recargar_meses_cargados()
         if not self.nexi_imports:
             return
@@ -117,20 +118,20 @@ class FlujoNexiMixin(NexiFunctionsMixin):
         self.nexi_selection=None
         self.nexi_result=None
         self.nexi_dirty=False
-        self.analisis_payload=None
+        self.nexi_options={}
         self.restore_classic_widgets()
         if self.tipo_analisis_var.get()!=NEXI_TYPE:
             self.quitar_button.configure(state='normal' if self.meses_cargados else 'disabled')
             if self.meses_cargados:
                 months=', '.join(f'{row["etiqueta"]} ({row["archivo"]})' for row in self.meses_cargados)
                 self.meses_info_var.set(f'{len(self.meses_cargados)} mes(es): {months}')
+            elif not self.nexi_imports:
+                self.meses_info_var.set('Aún no hay archivos cargados en esta sesión.')
             return super().actualizar_opciones_periodo()
-        self.analisis=None
-        self.analisis_payload=None
-        self.calculo_ejecutado=False
+        self.invalidar_analisis()
         self.hide_model_selection()
         self.reset_model_selector()
-        self.quitar_button.configure(state='disabled')
+        self.quitar_button.configure(state='normal' if self.nexi_imports or self.meses_cargados else 'disabled')
         self.nexi_options={
             f'{row["empresa"]} · {row["cobertura"]["periodo_id"]} · {row["cobertura"]["moneda"]} · '
             f'v{row["version"]} · importación {row["id"]}':row for row in self.nexi_imports
@@ -141,7 +142,6 @@ class FlujoNexiMixin(NexiFunctionsMixin):
         self.period_status.configure(text='Elija la empresa y cobertura importadas. Cada plantilla conserva su periodo completo.')
 
     def seleccionar_analisis(self):
-        self.analisis_payload=None
         if self.tipo_analisis_var.get()!=NEXI_TYPE:
             super().seleccionar_analisis()
             key = ('clásico', tuple(self.analisis['meses'])) if self.analisis else None
@@ -150,6 +150,7 @@ class FlujoNexiMixin(NexiFunctionsMixin):
         selected=self.nexi_options.get(self.periodo_analisis_var.get())
         if not selected:
             return
+        self.invalidar_analisis()
         self.switch_proposal_period(('nexi', selected['id']))
         self.nexi_selection=selected
         self.nexi_result=None
@@ -298,14 +299,12 @@ class FlujoNexiMixin(NexiFunctionsMixin):
         self.populate_tree('datos',rows if rows else [{'Estado':text}])
 
     def output_nexi(self, kind):
-        if not self.nexi_result or self.nexi_dirty:
-            messagebox.showwarning('Reportes','Ejecute el costeo importado antes de generar un reporte.',parent=self)
+        if not self.can_export_costs():
             return
         from ..nexobot import dashboard, exports
-        folder=self.reports_dir/'nexi'/str(self.nexi_selection['id'])
-        folder.mkdir(parents=True,exist_ok=True)
-        path=folder/f'Costeo_ABC.{kind}'
-        try:
+
+        def write(folder):
+            path = folder / f'Costeo_ABC.{kind}'
             if kind=='xlsx':
                 exports.export_excel(path,self.nexi_result)
                 classic.export_inputs(self.db_path,self.nexi_selection['id'],folder/'Entradas_simulacion.xlsx',self.nexi_account)
@@ -313,17 +312,14 @@ class FlujoNexiMixin(NexiFunctionsMixin):
                 exports.export_word(path,self.nexi_result,self.nexi_selection['empresa'])
             else:
                 dashboard.export_png(path,self.nexi_result)
-            self.refresh_outputs()
-            messagebox.showinfo('Reportes',str(path),parent=self)
-        except Exception as exc:
-            messagebox.showerror('Reportes',str(exc),parent=self)
+
+        self.generate_output({'xlsx': 'Reporte Excel', 'docx': 'Documento Word', 'png': 'Dashboard PNG'}[kind], write)
 
     def refresh_outputs(self):
         if not self.nexi_selection:
             return super().refresh_outputs()
         folder=self.reports_dir/'nexi'/str(self.nexi_selection['id'])
-        self.populate_tree('salidas',[{'archivo':path.name,'ruta':str(path),'tipo':path.suffix}
-                                     for path in sorted(folder.glob('*')) if path.is_file()])
+        self.render_report_files(folder)
 
     def generate_reports(self):
         return self.output_nexi('xlsx') if self.nexi_selection else super().generate_reports()
@@ -337,31 +333,32 @@ class FlujoNexiMixin(NexiFunctionsMixin):
     def generate_kardex(self):
         if not self.nexi_selection:
             return super().generate_kardex()
+        if not self.can_export_costs():
+            return
         if not (rows:=self.nexi_kardex_rows()):
             messagebox.showinfo('Kardex','Añada la hoja Compras con movimientos reales para calcular el promedio ponderado.',parent=self)
             return
         from openpyxl import Workbook
-        folder=self.reports_dir/'nexi'/str(self.nexi_selection['id'])
-        folder.mkdir(parents=True,exist_ok=True)
-        path=folder/'Kardex_Promedio.xlsx'
-        book=Workbook()
-        try:
-            sheet=book.active
-            sheet.title='Kardex'
-            fields=list(rows[0])
-            sheet.append(fields)
-            for row in rows:
-                sheet.append([row.get(field) for field in fields])
-            for row in sheet:
-                for cell in row:
-                    if cell.data_type=='f':
-                        cell.data_type='s'
-            sheet.freeze_panes='A2'
-            book.save(path)
-        finally:
-            book.close()
-        self.refresh_outputs()
-        messagebox.showinfo('Kardex',str(path),parent=self)
+
+        def write(folder):
+            book = Workbook()
+            try:
+                sheet=book.active
+                sheet.title='Kardex'
+                fields=list(rows[0])
+                sheet.append(fields)
+                for row in rows:
+                    sheet.append([row.get(field) for field in fields])
+                for row in sheet:
+                    for cell in row:
+                        if cell.data_type=='f':
+                            cell.data_type='s'
+                sheet.freeze_panes='A2'
+                book.save(folder / 'Kardex_Promedio.xlsx')
+            finally:
+                book.close()
+
+        self.generate_output('Kardex promedio', write)
 
     def nexi_kardex_rows(self):
         from ..kardex_compras import filas_para_tabla, valorizar

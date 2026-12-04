@@ -85,7 +85,9 @@ class RecoveredFunctionsTest(unittest.TestCase):
             ident=classic.import_template(source,db,'account')[0]
             app=CostosABCApp(db);app.withdraw();app.nexi_account='account'
             try:
-                app.recargar_meses_cargados();app.tipo_analisis_var.set(NEXI_TYPE);app.actualizar_opciones_periodo()
+                self.assertFalse(app.nexi_imports)
+                app.activar_importaciones(plantillas=[ident])
+                app.tipo_analisis_var.set(NEXI_TYPE);app.actualizar_opciones_periodo()
                 app.periodo_analisis_var.set(next(iter(app.nexi_options)));app.seleccionar_analisis()
                 with patch('app.ui.flujo_nexi.messagebox.showinfo'):app.execute_calculation()
                 self.assertIsNotNone(app.nexi_result)
@@ -110,8 +112,20 @@ class RecoveredFunctionsTest(unittest.TestCase):
                 self.assertIn('Simulación',context['ayuda_aplicacion'])
                 self.assertFalse(context['hay_cambios_sin_recalcular'])
                 self.assertIn({'Objeto':'Producto especial 99'},select_rows([{'Objeto':f'Producto especial {i}'} for i in range(100)],'especial 99'))
-                with patch('app.ui.nexi_functions.messagebox.showinfo'):app.run_tests()
-                self.assertIn('CONFORME',(app.reports_dir/'nexi'/str(ident)/'Informe_pruebas.txt').read_text(encoding='utf-8'))
+                output = root / 'destino'
+                output.mkdir()
+                with (patch('app.ui.report_output.filedialog.askdirectory', return_value=str(output)),
+                      patch('app.ui.report_output.messagebox.showinfo'),
+                      patch('app.ui.report_output.messagebox.showerror', side_effect=AssertionError)):
+                    app.run_tests()
+                    app.generate_reports()
+                    app.generate_documents()
+                    app.generate_dashboard_png()
+                self.assertIn('CONFORME', (output / 'Informe_pruebas.txt').read_text(encoding='utf-8'))
+                self.assertEqual({path.name for path in output.iterdir()}, {
+                    'Informe_pruebas.txt', 'Costeo_ABC.xlsx', 'Entradas_simulacion.xlsx',
+                    'Costeo_ABC.docx', 'Costeo_ABC.png',
+                })
                 with patch('app.ui.nexi_functions.messagebox.askyesno',return_value=True),patch('app.ui.flujo_nexi.messagebox.showinfo'):app.restablecer_valores()
                 self.assertEqual(float(app.nexi_result['objetos'][0]['Costo total']),120)
             finally:app.destroy()

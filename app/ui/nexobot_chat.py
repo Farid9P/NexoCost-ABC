@@ -212,7 +212,7 @@ class ChatView(tk.Frame):
         self.composer_status.configure(text='Abriendo micrófono…')
 
         def work(request, publish):
-            data, seconds = record_microphone(stop, lambda: publish('Escuchando… Pulsa Detener para transcribir con OpenAI.'))
+            data, seconds = record_microphone(stop, lambda: publish('Escuchando… Pulsa Detener para transcribir.'))
             if not stop.is_set():
                 publish('Se alcanzó el máximo de 2 minutos. Pulsa Detener para transcribir.')
                 stop.wait()

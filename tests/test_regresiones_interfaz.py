@@ -24,7 +24,7 @@ class TestRegresionesInterfaz(unittest.TestCase):
         cls.app.report_callback_exception=lambda *error:cls.errores.append(error)
         for mes in (1,2):
             ap.procesar_excel(ROOT/'data/simulacion_2010'/f'frenosa_datos_entrada_abc_2010_{mes:02d}.xlsx',cls.app.db_path)
-        cls.app.recargar_meses_cargados()
+        cls.app.activar_importaciones(meses=[(2010, 1), (2010, 2)])
 
     @classmethod
     def tearDownClass(cls):
@@ -52,6 +52,58 @@ class TestRegresionesInterfaz(unittest.TestCase):
     def resultado(self):
         with db_session(self.app.db_path) as c:
             return [dict(r) for r in c.execute('SELECT * FROM hoja_costos_ot ORDER BY ot_id')]
+
+    def test_report_destination_cancellation_and_no_overwrite(self):
+        from openpyxl import load_workbook
+
+        app = self.app
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with patch('app.ui.report_output.filedialog.askdirectory', return_value='') as cancel:
+                app.generate_reports()
+                cancel.assert_called_once()
+            self.assertEqual(list(output.iterdir()), [])
+            with (patch('app.ui.report_output.filedialog.askdirectory', return_value=directory) as picker,
+                  patch('app.ui.report_output.messagebox.showinfo'),
+                  patch('app.ui.report_output.messagebox.showerror', side_effect=AssertionError)):
+                app.generate_reports()
+                app.generate_kardex()
+                app.generate_dashboard_png()
+                app.generate_documents()
+            self.assertEqual(picker.call_count, 4)
+            self.assertTrue((output / 'Reporte_Kardex_Promedio (2).xlsx').is_file())
+            self.assertTrue((output / 'Dashboard_Costos_ABC.png').is_file())
+            self.assertTrue((output / 'Manual_usuario.docx').is_file())
+            file = output / 'Reporte_Hoja_Costos_OT.xlsx'
+            book = load_workbook(file, read_only=True)
+            try:
+                self.assertIn('hoja_matriz', book.sheetnames)
+            finally:
+                book.close()
+            self.assertIn(str(file), [row['ruta'] for row in app.tree_row_data['salidas'].values()])
+
+    def test_cannot_export_calculation_with_pending_adjustments(self):
+        self.app.cambios_pendientes = 1
+        with (patch('app.ui.report_output.messagebox.showwarning') as warning,
+              patch('app.ui.report_output.filedialog.askdirectory') as picker):
+            self.app.generate_reports()
+            warning.assert_called_once()
+            picker.assert_not_called()
+
+    def test_comparison_does_not_calculate_pending_changes_in_another_month(self):
+        from app.kardex_compras import CONSUMO, tipo_movimiento
+
+        app = self.app
+        rows = ap.datos_mes(app.db_path, 2010, 2)['compras']
+        index, row = next((i, row) for i, row in enumerate(rows)
+                          if tipo_movimiento(row['tipo_movimiento']) == CONSUMO)
+        ap.registrar_ajuste(app.db_path, 2010, 2, 'dato', 'compras', 'cantidad', row['cantidad'], 1e9, fila=index)
+        with self.assertRaisesRegex(ValueError, 'stock insuficiente'):
+            ap.calcular_mes(app.db_path, 2010, 2)
+        app.ejecutar_analisis()
+        self.assertTrue(app.calculo_ejecutado)
+        self.assertEqual(app.analisis_payload['meses_con_datos'], [(2010, 1)])
+        self.assertEqual(app.evolucion_tab.comparativo[0]['meses_con_datos'], '2/3')
 
     def test_todas_las_tablas_y_ventas_identificadas(self):
         for nombre in TABLE_LABELS:

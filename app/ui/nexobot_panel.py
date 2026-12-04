@@ -55,10 +55,16 @@ def install(app, guide=None, account_root=None, client=None):
     history = []
     timer=None
     requested_analysis = None
+    projection_context = None
+    projection_scope = 0
+
+    def scope_id():
+        return f'proyeccion-{projection_scope}' if projection_context else analysis_id(app)
+
     def append(role,text,save=True,hour=None):
         hour=hour or (timestamp() if save else None)
         if save:
-            history.append({'role':role,'text':text,'hora':hour,'analisis':analysis_id(app)})
+            history.append({'role':role,'text':text,'hora':hour,'analisis':scope_id()})
         label=(getattr(app,'nombre_registrado','') or 'Tú') if role=='Usuario' else role
         chat.append(role,text,label,hour,announce=save)
     def send():
@@ -68,11 +74,25 @@ def install(app, guide=None, account_root=None, client=None):
         if not question:return
         chat.clear_draft();append('Usuario',question)
         started=perf_counter()
-        from ..nexobot.app_context import enrich
-        context=active_context(app)
+        from ..nexobot.app_context import enrich, projection_sample, select_rows
+        context = active_context(app) if projection_context is None else {
+            'nombre_registrado': getattr(app, 'nombre_registrado', ''),
+            'simulacion_futura': {key: select_rows(value, question, 35) if isinstance(value, list) else value
+                                  for key, value in projection_context.items()},
+        }
+        if projection_context is not None:
+            projected = projection_context.get('resultados_proyectados', [])
+            if projected:
+                context['simulacion_futura']['resultados_proyectados'] = projection_sample(projected, question)
+            for key, value in projection_context.items():
+                if isinstance(value, list) and len(value) > 35:
+                    context['simulacion_futura'][f'{key}_total_filas'] = len(value)
+                    context['simulacion_futura'][f'{key}_muestra_parcial'] = True
         from ..nexobot.local_answers import answer
         dirty = getattr(app,'nexi_dirty',False) if getattr(app,'nexi_selection',None) else bool(getattr(app,'cambios_pendientes',0))
-        if dirty:
+        if projection_context is not None:
+            local = None
+        elif dirty:
             append('NexoBot','Hay cambios pendientes de recalcular. Los resultados disponibles corresponden a la última ejecución; pulse Ejecutar nuevos cálculos para actualizarlos.')
             local=None
         elif getattr(app,'nexi_selection',None):
@@ -89,11 +109,12 @@ def install(app, guide=None, account_root=None, client=None):
             append('NexoBot',local)
             return
         try:
-            context = enrich(context, app, question)
+            if projection_context is None:
+                context = enrich(context, app, question)
         except (OSError, ValueError, DatabaseError) as exc:
             append('NexoBot', f'No pude leer los datos del análisis activo. {exc}')
             return
-        requested_analysis = analysis_id(app)
+        requested_analysis = scope_id()
         scoped=[message for message in history if message.get('analisis')==requested_analysis]
         context['historial']=[{'role':m['role'],'text':m['text'][:450]} for m in scoped[-4:]]
         measure(root,'contexto',started)
@@ -118,7 +139,7 @@ def install(app, guide=None, account_root=None, client=None):
     def poll():
         nonlocal timer
         timer=None
-        if requested_analysis != analysis_id(app):
+        if requested_analysis != scope_id():
             if requests.cancel():
                 chat.working()
                 append('NexoBot','El periodo cambió durante la consulta. Envía la pregunta de nuevo para usar los datos actuales.')
@@ -154,7 +175,30 @@ def install(app, guide=None, account_root=None, client=None):
     if not history:append('NexoBot','Puede preguntar: ¿Qué compone el costo? ¿Qué periodo estoy analizando? ¿Qué actividad consume más recursos?')
     actions=ttk.Frame(app.header_frame)
     actions.grid(row=2,column=0,columnspan=3,padx=8,pady=(0,6),sticky='e')
-    ttk.Button(actions,text='NexoBot',command=lambda:(window.deiconify(),window.lift())).pack(side='left')
+
+    def show(*, projection=None):
+        nonlocal projection_context, projection_scope
+        if projection != projection_context:
+            stop(False)
+            projection_context = projection
+            projection_scope += 1
+            chat.clear_draft()
+        window.title('NexoBot · Simulación de periodos futuros' if projection else 'NexoBot · Consulta del periodo activo')
+        window.deiconify()
+        window.lift()
+        if projection:
+            guidance = projection.get('diagnostico')
+            if guidance:
+                append('NexoBot', guidance, save=False)
+            if not chat.draft().strip():
+                prompt = ('¿Qué supuestos explican las diferencias entre mis escenarios y qué debería revisar?'
+                          if projection.get('resultados_proyectados') else
+                          '¿Qué datos debería completar y qué supuestos puedo probar para simular periodos futuros?')
+                chat.entry.insert('1.0', prompt)
+        chat.entry.focus_set()
+
+    app.show_nexobot = show
+    ttk.Button(actions,text='NexoBot',command=show).pack(side='left')
     if guide:
         ttk.Button(actions,text='Preparar costeo con Nexi',command=guide).pack(side='left',padx=(6,0))
         ttk.Button(window,text='Abrir preparación de costeo',command=guide).pack(pady=(0,6))

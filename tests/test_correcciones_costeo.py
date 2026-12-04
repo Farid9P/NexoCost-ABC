@@ -175,9 +175,10 @@ class TestCorreccionesCosteo(unittest.TestCase):
         self.assertAlmostEqual(sum(f['csd_ot'] for f in self.filas('estado_resultados_ot')),987.654321,places=8)
         w = openpyxl.load_workbook(generar_reporte_periodos(self.db,meses,'Bimestral','Julio-agosto',self.dir,resultados))
         self.addCleanup(w.close)
-        self.assertEqual(w['Detalle_mensual_OT']['R5'].value,'=Q5-I5-L5-N5')
-        self.assertEqual(w['Estado_resultados']['F5'].value,'=C5-D5-E5-J5')
-        self.assertIn('$N$',w['Estado_resultados']['J5'].value)
+        self.assertEqual(w['Detalle_mensual_OT']['R5'].value, '=Q5-O5')
+        self.assertEqual(w['Estado_resultados']['H5'].value, '=C5-SUM(D5:G5)')
+        self.assertEqual(w['Evolucion_mensual']['J5'].value, '=E5-I5')
+        self.assertIn('$N$', w['Estado_resultados']['G5'].value)
 
     def test_reporte_proceso2_conserva_codigos_ot_consolidados(self):
         self.preparar_bimestre()
@@ -210,14 +211,13 @@ class TestCorreccionesCosteo(unittest.TestCase):
         self.assertTrue(datos['incidencias_importacion'])
 
     def test_boton_envia_rutas_reales_sin_usar_la_base_activa(self):
-        from app.ui.main_window import CostosABCApp
+        from app.ui.main_window import CostosABCWindow
         from types import SimpleNamespace
         rutas = [str(MAESTRO),str(MAESTRO)]
-        app = SimpleNamespace(archivos_excel=rutas,db_path=self.db,reports_dir=self.dir,refresh_outputs=lambda:None)
+        app = SimpleNamespace(archivos_excel=rutas, generate_output=lambda _title, write: write(self.dir))
         antes = hashlib.sha256(self.db.read_bytes()).hexdigest()
-        with (patch('app.tests_runner.run_selected_files_tests',return_value=([{'ok':True}],self.dir/'pruebas.docx')) as runner,
-              patch('app.ui.main_window.messagebox.showinfo')):
-            CostosABCApp.run_tests(app)
+        with patch('app.tests_runner.run_selected_files_tests',return_value=([{'ok':True}],self.dir/'pruebas.docx')) as runner:
+            CostosABCWindow.run_tests(app)
         self.assertEqual(runner.call_args.args[0],rutas)
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).hexdigest(),antes)
 

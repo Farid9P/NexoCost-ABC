@@ -3,6 +3,7 @@ analisis (mensual, bimestral, trimestral, cuatrimestral, semestral, anual) y eje
 
 from __future__ import annotations
 
+from sqlite3 import Error as DatabaseError
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -19,9 +20,11 @@ class FlujoPeriodosMixin:
         self.archivos_excel: list[str] = []
         self.archivos_periodo: dict[str, dict] = {}
         self.meses_cargados: list[dict] = []
+        self._meses_activos: set[tuple[int, int]] = set()
+        self._plantillas_activas: set[int] = set()
         self.tipo_analisis_var = tk.StringVar(value="")
         self.periodo_analisis_var = tk.StringVar(value="")
-        self.meses_info_var = tk.StringVar(value="Aun no hay archivos cargados.")
+        self.meses_info_var = tk.StringVar(value="Aún no hay archivos cargados en esta sesión.")
         self.archivos_info_var = tk.StringVar(value="")
         self.mes_visible_var = tk.StringVar(value="")
         self.analisis: dict | None = None  # {"tipo", "titulo", "meses"}
@@ -76,6 +79,9 @@ class FlujoPeriodosMixin:
         self.period_status = ttk.Label(caja, text="Importe uno o varios Excel maestros mensuales para elegir el periodo.",
                                        style="Subtitle.TLabel")
         self.period_status.grid(row=2, column=0, columnspan=5, sticky=tk.W, pady=(10, 0))
+        self.historial_button = ttk.Button(caja, text="Historial de importaciones",
+                                           command=self.abrir_historial_importaciones)
+        self.historial_button.grid(row=0, column=5, sticky=tk.E, padx=(8, 0))
         caja.columnconfigure(3, weight=1)
 
     # ------------------------------------------------------------------ archivos
@@ -163,24 +169,89 @@ class FlujoPeriodosMixin:
         self.is_excel_imported = bool(hechos)
         self.imported_excel_path = self.excel_path.get()
         self.status_text.set(lineas[0])
-        self.recargar_meses_cargados()
+        self.activar_importaciones(meses=[(hecho.anio, hecho.mes) for hecho in hechos])
 
     def quitar_archivos(self) -> None:
-        if not self.meses_cargados:
-            return
-        if not messagebox.askyesno("Archivos cargados", "¿Quitar todos los meses cargados? Los Excel no se borran; "
-                                                        "puede volver a importarlos."):
-            return
-        ap.iniciar_sesion_vacia(self.db_path)
-        self.analisis = None
-        self.analisis_payload = None
-        self.calculo_ejecutado = False
+        self._meses_activos.clear()
+        self._plantillas_activas.clear()
+        self.archivos_excel.clear()
+        self.archivos_periodo.clear()
+        self.excel_path.set("")
+        self.archivos_info_var.set("")
+        self.is_excel_validated = self.is_excel_imported = False
+        self.validated_excel_path = self.imported_excel_path = None
+        self.nexi_files = ()
         self.recargar_meses_cargados()
-        self.status_text.set("Se quitaron los meses cargados.")
+        self.show_home_screen()
+        self.status_text.set("Se quitaron los archivos de esta sesión. Puedes recuperarlos desde el historial.")
+
+    def activar_importaciones(self, *, meses=(), plantillas=()) -> None:
+        self._meses_activos.update(meses)
+        self._plantillas_activas.update(plantillas)
+        self.recargar_meses_cargados()
+
+    def abrir_historial_importaciones(self) -> None:
+        from ..nexobot import classic
+
+        try:
+            meses = ap.periodos_procesados(self.db_path)
+            plantillas = classic.imports(self.db_path, getattr(self, "nexi_account", None))
+        except (DatabaseError, OSError, ValueError) as exc:
+            messagebox.showerror("Historial de importaciones", str(exc), parent=self)
+            return
+        if not meses and not plantillas:
+            messagebox.showinfo("Historial de importaciones", "Aún no hay importaciones guardadas.", parent=self)
+            return
+        vista = tk.Toplevel(self)
+        vista.title("Historial de importaciones")
+        vista.geometry("940x450")
+        vista.transient(self)
+        vista.grab_set()
+        cuerpo = ttk.Frame(vista, padding=12)
+        cuerpo.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(cuerpo, text="Selecciona los archivos que quieres cargar en esta sesión.").pack(anchor=tk.W)
+        tabla = self._make_tree(cuerpo)
+        tabla.configure(columns=("tipo", "periodo", "archivo"), selectmode="extended")
+        for key, title, width in (("tipo", "Formato", 110), ("periodo", "Periodo", 220), ("archivo", "Archivo", 440)):
+            tabla.heading(key, text=title)
+            tabla.column(key, width=width)
+        referencias = {}
+        for fila in meses:
+            item = tabla.insert("", tk.END, values=("Excel maestro", fila["etiqueta"], fila["archivo"]))
+            referencias[item] = ("mes", (fila["anio"], fila["mes"]))
+        for fila in plantillas:
+            periodo = f'{fila["cobertura"]["periodo_id"]} · {fila["cobertura"]["moneda"]}'
+            archivo = f'{fila["empresa"]} · {fila["modelo"]["name"]} · {fila["archivo"]}'
+            item = tabla.insert("", tk.END, values=(f'Nexi v{fila["version"]}', periodo, archivo))
+            referencias[item] = ("nexi", fila["id"])
+
+        def cargar():
+            elegidas = [referencias[item] for item in tabla.selection()]
+            if not elegidas:
+                messagebox.showinfo("Historial de importaciones", "Selecciona uno o más registros.", parent=vista)
+                return
+            self.activar_importaciones(meses=[value for kind, value in elegidas if kind == "mes"],
+                                       plantillas=[value for kind, value in elegidas if kind == "nexi"])
+            vista.destroy()
+
+        acciones = ttk.Frame(cuerpo)
+        acciones.pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(acciones, text="Seleccionar todo", command=lambda: tabla.selection_set(tabla.get_children())).pack(side=tk.LEFT)
+        ttk.Button(acciones, text="Cargar en esta sesión", command=cargar).pack(side=tk.RIGHT)
+
+    def invalidar_analisis(self) -> None:
+        self.analisis = self.analisis_payload = self.payload_inicial = None
+        self.resultados_actuales = {}
+        self.active_period = self.mes_visible = None
+        self.mes_visible_var.set("")
+        self.calculo_ejecutado = False
+        self.cambios_pendientes = 0
+        self.navegacion.configure(values=("Pantalla inicial",))
 
     # ------------------------------------------------------------------ periodo de analisis
     def recargar_meses_cargados(self) -> None:
-        self.meses_cargados = ap.periodos_procesados(self.db_path)
+        guardados = ap.periodos_procesados(self.db_path) if self._meses_activos else []
+        self.meses_cargados = [fila for fila in guardados if (fila["anio"], fila["mes"]) in self._meses_activos]
         meses = [(p["anio"], p["mes"]) for p in self.meses_cargados]
         self._ventanas = ap.ventanas(meses)
         if self.meses_cargados:
@@ -188,13 +259,13 @@ class FlujoPeriodosMixin:
                 f"{p['etiqueta']} ({p['archivo']})" for p in self.meses_cargados))
             self.quitar_button.configure(state=tk.NORMAL)
         else:
-            self.meses_info_var.set("Aun no hay archivos cargados.")
+            self.meses_info_var.set("Aún no hay archivos cargados en esta sesión.")
             self.quitar_button.configure(state=tk.DISABLED)
         tipos = list(self._ventanas)
         self.tipo_combo.configure(values=tipos, state="readonly" if tipos else "disabled")
         if self.tipo_analisis_var.get() not in tipos:
             self.tipo_analisis_var.set(tipos[0] if tipos else "")
-        self.analisis = None
+        self.invalidar_analisis()
         self.hide_model_selection()
         self.reset_model_selector()
         self.actualizar_opciones_periodo()
@@ -204,7 +275,7 @@ class FlujoPeriodosMixin:
         etiquetas = [self._etiqueta_opcion(e, m) for e, m in opciones]
         self.period_combo.configure(values=etiquetas, state="readonly" if etiquetas else "disabled")
         self.periodo_analisis_var.set("")
-        self.analisis = None
+        self.invalidar_analisis()
         self.hide_model_selection()
         if not self.meses_cargados:
             self.period_status.configure(text="Importe uno o varios Excel maestros mensuales para elegir el periodo.")
@@ -225,14 +296,14 @@ class FlujoPeriodosMixin:
         opciones = self._ventanas.get(tipo, [])
         etiquetas = [self._etiqueta_opcion(e, m) for e, m in opciones]
         if self.periodo_analisis_var.get() not in etiquetas:
-            self.analisis = None
+            self.invalidar_analisis()
             self.hide_model_selection()
             return
         titulo, meses = opciones[etiquetas.index(self.periodo_analisis_var.get())]
         if tipo != "Mensual":
             titulo = f"{tipo}: {titulo}"
+        self.invalidar_analisis()
         self.analisis = {"tipo": tipo, "titulo": titulo, "meses": meses}
-        self.calculo_ejecutado = False
         self.fijar_mes_visible(meses[0])
         self.is_excel_imported = True
         self.period_status.configure(text=f"Periodo de analisis: {titulo} — {len(meses)} mes(es). Elija el modelo y presione "

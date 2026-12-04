@@ -159,20 +159,26 @@ class NexiFunctionsMixin:
 
     def run_tests(self):
         if not getattr(self,'nexi_selection',None):
-            from .main_window import CostosABCWindow
-            return CostosABCWindow.run_tests(self)
+            return super().run_tests()
         from ..nexobot.storage import connection
-        with connection(self.db_path) as conn:
-            conn.executescript(classic.SCHEMA)
-            row=conn.execute('SELECT * FROM nexi_importaciones WHERE id=?',(self.nexi_selection['id'],)).fetchone()
-            edited=conn.execute('SELECT plantilla FROM nexi_simulaciones WHERE importacion=?',(row['id'],)).fetchone()
-        folder=self.reports_dir/'nexi'/str(row['id']);folder.mkdir(parents=True,exist_ok=True)
-        try:
-            data=edited[0] if edited else row['plantilla']
-            one=classic.calculate_workbook(data,row)
-            two=classic.calculate_workbook(data,row)
-            if one!=two:raise ValueError('El cálculo no fue reproducible.')
-            text='CONFORME: identidad, modelo, bases de reparto, datos e inventarios validados. Dos ejecuciones producen los mismos resultados.'
-        except Exception as exc:text='NO CONFORME: '+str(exc)
-        (folder/'Informe_pruebas.txt').write_text(text,encoding='utf-8');self.refresh_outputs()
-        messagebox.showinfo('Informe de pruebas',text,parent=self)
+
+        def write(folder):
+            with connection(self.db_path) as conn:
+                conn.execute('BEGIN')
+                row = conn.execute('SELECT * FROM nexi_importaciones WHERE id=? AND (? IS NULL OR cuenta=?)',
+                                   (self.nexi_selection['id'], self.nexi_account, self.nexi_account)).fetchone()
+                if row is None:
+                    raise ValueError('La plantilla ya no está disponible para esta cuenta.')
+                edited = conn.execute('SELECT plantilla FROM nexi_simulaciones WHERE importacion=?', (row['id'],)).fetchone()
+            try:
+                data = edited[0] if edited else row['plantilla']
+                if classic.calculate_workbook(data, row) != classic.calculate_workbook(data, row):
+                    raise ValueError('El cálculo no fue reproducible.')
+                text = ('CONFORME: identidad, modelo, bases de reparto, datos e inventarios validados. '
+                        'Dos ejecuciones producen los mismos resultados.')
+            except ValueError as exc:
+                text = 'NO CONFORME: ' + str(exc)
+            (folder / 'Informe_pruebas.txt').write_text(text, encoding='utf-8')
+            return text
+
+        self.generate_output('Informe de pruebas', write)

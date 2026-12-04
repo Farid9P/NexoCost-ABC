@@ -278,6 +278,66 @@ class TestNexoBot(unittest.TestCase):
                 app.logout();self.assertIsNone(app.account)
             finally:app.destroy()
 
+    def test_period_selection_resets_on_logout_and_app_close(self):
+        from tkinter import Toplevel, ttk
+        from app import analisis_periodos as ap
+        from app.ui.nexobot_app import NexoApp
+
+        master = Path(__file__).resolve().parents[1] / 'data' / 'frenosa_datos_entrada_abc.xlsx'
+
+        def login(app):
+            app.fields['Usuario'].insert(0, 'Usuario')
+            app.fields['Contraseña'].insert(0, 'clave1234')
+            with patch('app.ui.nexobot_app.messagebox.showerror', side_effect=AssertionError):
+                app.authenticate(False)
+            return app.classic
+
+        def restore_from_history(window):
+            window.historial_button.invoke()
+            history = next(widget for widget in window.winfo_children()
+                           if isinstance(widget, Toplevel) and widget.title() == 'Historial de importaciones')
+            body = history.winfo_children()[0]
+            controls = [widget for frame in body.winfo_children() if isinstance(frame, ttk.Frame)
+                        for widget in frame.winfo_children()]
+            grid = next(widget for widget in controls if isinstance(widget, ttk.Treeview))
+            grid.selection_set(grid.get_children())
+            next(widget for widget in controls if isinstance(widget, ttk.Button)
+                 and widget.cget('text') == 'Cargar en esta sesión').invoke()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = NexoApp(tmp)
+            try:
+                app.accounts.register('Usuario', 'clave1234', 'Empresa', 'Industria')
+                window = login(app)
+                with patch('app.ui.flujo_periodos.messagebox.showinfo'), patch('app.ui.flujo_periodos.messagebox.showwarning'):
+                    window.set_excel_paths([str(master)])
+                    window.validate_excel()
+                    window.import_excel()
+                self.assertEqual(len(window.meses_cargados), 1)
+                window.quitar_archivos()
+                self.assertEqual(window.meses_cargados, [])
+                self.assertEqual(len(ap.periodos_procesados(window.db_path)), 1)
+                restore_from_history(window)
+                self.assertEqual(len(window.meses_cargados), 1)
+                app.logout()
+                window = login(app)
+                self.assertFalse(window.meses_cargados)
+                self.assertEqual(str(window.period_combo.cget('state')), 'disabled')
+                restore_from_history(window)
+                self.assertTrue(window.meses_cargados)
+            finally:
+                app.close_session()
+
+            reopened = NexoApp(tmp)
+            try:
+                window = login(reopened)
+                self.assertFalse(window.meses_cargados)
+                self.assertFalse(window.nexi_imports)
+                self.assertEqual(window.excel_path.get(), '')
+                self.assertEqual(len(ap.periodos_procesados(window.db_path)), 1)
+            finally:
+                reopened.destroy()
+
     def test_end_to_end_template_simulation_and_version(self):
         from app.ui.nexobot_app import NexoApp
         from types import SimpleNamespace

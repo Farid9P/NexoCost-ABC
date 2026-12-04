@@ -132,12 +132,23 @@ class TestAnalisisPeriodos(unittest.TestCase):
         from app.reporte_periodos import generar_reporte_periodos
 
         etiqueta, meses = ap.bloques("Semestral", 2010)[1]
-        ruta = generar_reporte_periodos(self.db, meses, "Semestral", etiqueta, self.tmp)
+        ruta = generar_reporte_periodos(self.db, meses, "Semestral", etiqueta, self.tmp,
+                                       meses_comparacion=meses)
         wb = openpyxl.load_workbook(ruta)
-        for hoja in ("Resumen", "Hoja_costos", "Estado_resultados", "Proceso1_EC_AC", "Proceso2_Produccion",
-                     "Proceso2_Soporte", "Evolucion_mensual", "Comparativo", "Kardex_materiales", "Detalle_mensual_OT"):
-            self.assertIn(hoja, wb.sheetnames)
-        self.assertTrue(str(wb["Hoja_costos"]["E5"].value).startswith("=SUMIFS("))
+        try:
+            for hoja in ("Resumen", "Hoja_costos", "Estado_resultados", "Proceso1_EC_AC", "Proceso2_Produccion",
+                         "Proceso2_Soporte", "Evolucion_mensual", "Comparativo", "Kardex_materiales", "Detalle_mensual_OT"):
+                self.assertIn(hoja, wb.sheetnames)
+            self.assertTrue(str(wb["Hoja_costos"]["E5"].value).startswith("=SUMIFS("))
+            for hoja in ("Estado_resultados", "Detalle_mensual_OT", "Evolucion_mensual", "Comparativo"):
+                self.assertEqual([cell.value for cell in wb[hoja][4]].count("Margen bruto"), 1)
+            self.assertEqual(wb["Evolucion_mensual"]["J5"].value, "=E5-I5")
+            self.assertEqual(wb["Estado_resultados"]["H5"].value, "=C5-SUM(D5:G5)")
+            self.assertEqual(wb["Comparativo"]["K5"].value, "Sin datos")
+            self.assertEqual({row[1] for row in wb["Detalle_mensual_OT"].iter_rows(min_row=5, values_only=True)},
+                             {month for _, month in meses})
+        finally:
+            wb.close()
 
 
 if __name__ == "__main__":

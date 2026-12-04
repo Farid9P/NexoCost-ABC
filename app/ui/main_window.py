@@ -18,7 +18,7 @@ from ..constants import (
     REPORTS_DIR,
 )
 from ..costing_abc import run_model_1_calculation
-from ..analisis_periodos import clave_desglose, iniciar_sesion_vacia
+from ..analisis_periodos import clave_desglose
 from ..dashboard import dashboard_payload, generate_dashboard_image
 from ..database import db_session, initialize_database, latest_run_id
 from ..database import quote_identifier
@@ -34,6 +34,7 @@ from .flujo_periodos import FlujoPeriodosMixin
 from .flujo_nexi import FlujoNexiMixin
 from .pagina import agregar_pagina
 from .periodos_tab import PestanaEvolucion
+from .report_output import ReportOutputMixin
 from .simulacion import SimulacionMixin
 from .visor_imagen import VisorImagen
 from .modelo_tab import ModeloTab
@@ -85,7 +86,7 @@ KARDEX_COLUMNS = [
 DETAIL_MODULES = {"proceso1", "proceso2_produccion", "proceso2_soporte", "hoja", "estado"}
 
 
-class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
+class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin, ReportOutputMixin):
     def __init__(self, db_path: str | Path = DEFAULT_DB_PATH):
         self.title(APP_TITLE)
         self.geometry("1280x780")
@@ -94,6 +95,9 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
         self.bind('<Destroy>', lambda event: self.after_cancel(maximize_timer) if event.widget is self else None, add='+')
         self.db_path = Path(db_path)
         self.reports_dir = self.db_path.parent / "reports"
+        self.last_export_folder = self.reports_dir
+        self.exported_reports = {}
+        self.report_folder_text = tk.StringVar(value="Elige una carpeta al generar los archivos.")
         self.excel_path = tk.StringVar(value="")
         self.status_text = tk.StringVar(value="Seleccione, valide e importe uno o varios Excel maestros (un mes cada uno) para iniciar.")
         self.model_var = tk.StringVar(value="")
@@ -283,6 +287,11 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
 
         self._build_import_box(tab)
         self._build_period_box(tab)
+        from .future_periods import open_planner
+
+        planning = ttk.Frame(tab)
+        planning.pack(fill=tk.X, pady=(12, 0))
+        ttk.Button(planning, text="Simular periodos futuros", command=lambda: open_planner(self)).pack(side=tk.LEFT)
 
         self.model_box = ttk.LabelFrame(tab, text="Seleccion de modelo de costeo", padding=10, style="Section.TLabelframe")
         self.model_box.pack(fill=tk.X, pady=12)
@@ -584,7 +593,7 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
     def _build_outputs_tab(self) -> None:
         pagina, tab = agregar_pagina(self.notebook, "Reportes", min_alto=560)
         self.module_tabs.append((pagina, "Reportes"))
-        ttk.Label(tab, text=f"Reportes se guardan en: {self.reports_dir}", style="Subtitle.TLabel").pack(anchor=tk.W)
+        ttk.Label(tab, textvariable=self.report_folder_text, style="Subtitle.TLabel", wraplength=1010).pack(anchor=tk.W)
         actions = ttk.Frame(tab)
         actions.pack(fill=tk.X, pady=(8, 0))
         ttk.Button(actions, text="Generar reportes Excel", command=self.generate_reports).pack(side=tk.LEFT, padx=4)
@@ -1955,64 +1964,64 @@ class CostosABCWindow(FlujoPeriodosMixin, SimulacionMixin):
             )
 
     def refresh_outputs(self) -> None:
-        rows = []
-        for path in sorted(self.reports_dir.glob("*")) if self.reports_dir.exists() else []:
-            rows.append({"archivo": path.name, "ruta": str(path), "tipo": path.suffix})
-        self.populate_tree("salidas", rows)
+        self.render_report_files(self.reports_dir)
 
     def generate_reports(self) -> None:
-        try:
+        if not self.can_export_costs():
+            return
+
+        def write(folder):
             payload = self.active_dashboard_payload()
-            paths = generate_all_reports(self.db_path, self.reports_dir, payload or None)
-            if self.analisis and self.calculo_ejecutado:
+            generate_all_reports(self.db_path, folder, payload or None)
+            if self.analisis:
                 from ..reporte_periodos import generar_reporte_periodos
 
-                paths.append(generar_reporte_periodos(self.db_path, self.analisis["meses"], self.analisis["tipo"],
-                                                      self.analisis["titulo"], self.reports_dir, resultados=self.resultados_actuales))
-            self.refresh_outputs()
-            messagebox.showinfo("Reportes", "Reportes generados:\n" + "\n".join(str(path) for path in paths))
-        except Exception as exc:
-            messagebox.showerror("Reportes", str(exc))
+                generar_reporte_periodos(self.db_path, self.analisis["meses"], self.analisis["tipo"],
+                                         self.analisis["titulo"], folder, resultados=self.resultados_actuales,
+                                         meses_comparacion=[(p["anio"], p["mes"]) for p in self.meses_cargados])
+
+        self.generate_output("Reportes Excel", write)
 
     def generate_kardex(self) -> None:
-        try:
-            path = generate_kardex_report(self.db_path, self.reports_dir)
-            self.refresh_outputs()
-            messagebox.showinfo("Kardex", f"Kardex por promedio ponderado generado:\n{path}")
-        except Exception as exc:
-            messagebox.showerror("Kardex", str(exc))
+        if self.can_export_costs():
+            def write(folder):
+                generate_kardex_report(self.db_path, folder)
+
+            self.generate_output("Kardex promedio", write)
 
     def generate_documents(self) -> None:
-        try:
+        if not self.can_export_costs():
+            return
+
+        def write(folder):
             payload = self.active_dashboard_payload()
-            paths = generate_all_documents(self.db_path, self.reports_dir, dashboard_payload_override=payload or None)
-            self.refresh_outputs()
-            messagebox.showinfo("Documentos", "Documentos generados:\n" + "\n".join(str(path) for path in paths))
-        except Exception as exc:
-            messagebox.showerror("Documentos", str(exc))
+            generate_all_documents(self.db_path, folder, dashboard_payload_override=payload or None)
+
+        self.generate_output("Documentos Word", write)
 
     def generate_dashboard_png(self) -> None:
-        path = generate_dashboard_image(self.db_path, self.reports_dir, self.active_dashboard_payload() or None)
-        self.refresh_outputs()
-        if path:
-            messagebox.showinfo("Dashboard", f"Dashboard PNG generado: {path}")
-        else:
-            messagebox.showwarning(
-                "Dashboard",
-                "No se genero PNG porque matplotlib no esta disponible o no hay datos. El dashboard Excel e interno siguen disponibles.",
-            )
+        if not self.can_export_costs():
+            return
+
+        def write(folder):
+            if generate_dashboard_image(self.db_path, folder, self.active_dashboard_payload() or None) is None:
+                raise ValueError("La imagen requiere resultados calculados y una biblioteca gráfica disponible.")
+
+        self.generate_output("Dashboard PNG", write)
 
     def run_tests(self) -> None:
-        try:
+        paths = self.archivos_excel or filedialog.askopenfilenames(
+            parent=self, title="Seleccionar los Excel maestros originales para probar", filetypes=[("Excel", "*.xlsx")])
+        if not paths:
+            return
+
+        def write(folder):
             from ..tests_runner import run_selected_files_tests
 
-            result, informe = run_selected_files_tests(self.archivos_excel, self.reports_dir)
-            self.refresh_outputs()
-            summary = (f"Pruebas ejecutadas: {len(result)}\nConformes: {sum(1 for item in result if item['ok'])}"
-                       f"\nInforme: {informe}")
-            (messagebox.showinfo if all(item['ok'] for item in result) else messagebox.showwarning)("Pruebas", summary)
-        except Exception as exc:
-            messagebox.showerror("Pruebas", str(exc))
+            result, _ = run_selected_files_tests(paths, folder)
+            return f"Pruebas ejecutadas: {len(result)}\nConformes: {sum(1 for item in result if item['ok'])}"
+
+        self.generate_output("Informe de pruebas", write)
 
 
 class CostosABCApp(FlujoNexiMixin, CostosABCWindow, tk.Tk):

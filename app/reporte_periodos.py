@@ -58,7 +58,8 @@ def _rango(hoja: str, col: str, n: int) -> str:
 
 
 def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], tipo: str, titulo: str,
-                             output_dir: str | Path = REPORTS_DIR, resultados: dict | None = None) -> Path:
+                             output_dir: str | Path = REPORTS_DIR, resultados: dict | None = None, *,
+                             meses_comparacion: list[tuple[int, int]] | None = None) -> Path:
     """``resultados``: resultados por mes a usar (p. ej. los de una simulacion); por defecto, los iniciales."""
     payload = analizar(db_path, meses, tipo, titulo, resultados=resultados)
     if not payload.get("meses_con_datos"):
@@ -67,9 +68,12 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     tamano = TIPOS_ANALISIS.get(tipo)
     anio_comp = payload["meses_con_datos"][-1][0]
     tipo_comp = tipo if tamano and 1 < tamano < 12 else "Trimestral"
-    base = _cargar_meses(db_path, [(anio_comp, m) for m in range(1, 13)])
+    comparables = ({(anio_comp, m) for m in range(1, 13)} if meses_comparacion is None else
+                   {mes for mes in meses_comparacion if mes[0] == anio_comp})
+    meses_reporte = en_rango | comparables
+    base = _cargar_meses(db_path, sorted(meses_reporte))
     if resultados:
-        base.update(resultados)
+        base.update({mes: resultado for mes, resultado in resultados.items() if mes in meses_reporte})
     comparativo = comparar_bloques(db_path, tipo_comp, anio_comp, resultados=base)
     meses_comp = {m for b in comparativo for m in b["_meses"] if m in base}
     datos = {m: base[m] for m in sorted(en_rango | meses_comp) if m in base}
@@ -78,16 +82,15 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     wb = Workbook()
     resumen = wb.active
     resumen.title = "Resumen"
-    sub = (f"Periodo analizado: {payload['titulo']} | Tipo: {tipo} | Meses con datos: {payload['texto_meses']}"
-           + (" | Incluye valores simulados" if resultados else ""))
+    sub = f"Periodo analizado: {payload['titulo']} | Tipo: {tipo} | Meses con datos: {payload['texto_meses']}"
 
     # ---------------------------------------------------------------- Detalle mensual OT
     dm = wb.create_sheet("Detalle_mensual_OT")
     _titulo(dm, "DETALLE MENSUAL POR OT (resultados del calculo ABC de cada mes)", "Azul = dato calculado por el sistema en el mes; negro = formula.")
     _cabecera(dm, 4, ["Año", "Mes", "Mes (texto)", "En rango", "Periodo", "Objeto del mes", "Producto", "Cantidad producida",
                       "CMD", "MOD (PD)", "Otros recursos", "Costo produccion", "Costo soporte", "CSD", "Costo total OT",
-                      "Costo unitario", "Ventas netas", "Margen bruto", "Margen bruto", "Margen bruto %"],
-              [7, 6, 14, 9, 13, 26, 20, 13, 14, 13, 13, 14, 13, 9, 15, 11, 15, 14, 15, 11])
+                      "Costo unitario", "Ventas netas", "Margen bruto", "Margen bruto %"],
+              [7, 6, 14, 9, 13, 26, 20, 13, 14, 13, 13, 14, 13, 9, 15, 11, 15, 15, 11])
     r = 5
     for mes in meses_detalle:
         tablas = datos[mes]
@@ -103,14 +106,13 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
             dm.cell(r, 15, f"=I{r}+L{r}+M{r}+N{r}")
             dm.cell(r, 16, f"=IFERROR(O{r}/H{r},0)")
             dm.cell(r, 17, ventas.get(h.get("ot_id"))).font = F_IN
-            dm.cell(r, 18, f"=Q{r}-I{r}-L{r}-N{r}")
-            dm.cell(r, 19, f"=R{r}-M{r}")
-            dm.cell(r, 20, f"=IFERROR(S{r}/Q{r},0)")
-            for col in range(8, 21):
+            dm.cell(r, 18, f"=Q{r}-O{r}")
+            dm.cell(r, 19, f"=IFERROR(R{r}/Q{r},0)")
+            for col in range(8, 20):
                 c = dm.cell(r, col)
                 if col >= 15 and col != 17:
                     c.font = F_NOR
-                c.number_format = CANT if col == 8 else CU if col == 16 else PCT if col == 20 else NUM
+                c.number_format = CANT if col == 8 else CU if col == 16 else PCT if col == 19 else NUM
             r += 1
     fin_dm = r - 1
     dm.freeze_panes = "H5"
@@ -209,26 +211,25 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     # ---------------------------------------------------------------- Estado de resultados consolidado
     er = wb.create_sheet("Estado_resultados")
     _titulo(er, f"ESTADO DE RESULTADOS POR OT — {payload['titulo']}", "Suma de los meses en rango; rentabilidad = margen bruto / ventas del rango.")
-    _cabecera(er, 4, ["Objeto de costo", "Producto", "Ventas netas", "Materia prima directa", "Costos de conversion", "Margen bruto",
-                      "Procesos de soporte", "Margen bruto", "Margen bruto %", "Servicios directos (CSD)"],
-              [22, 20, 16, 16, 16, 15, 15, 16, 13, 18])
+    _cabecera(er, 4, ["Objeto de costo", "Producto", "Ventas netas", "Materia prima directa", "Costos de conversión",
+                      "Procesos de soporte", "Servicios directos (CSD)", "Margen bruto", "Margen bruto %"],
+              [22, 20, 16, 16, 16, 15, 18, 16, 13])
     r = 5
     for fila in payload["estado"]:
         er.cell(r, 1, fila["codigo_ot"]).font = F_NOR
         er.cell(r, 2, fila["codigo_producto"]).font = F_NOR
-        for destino, origen in (("C", "Q"), ("D", "I"), ("E", "L"), ("G", "M"), ("J", "N")):
+        for destino, origen in (("C", "Q"), ("D", "I"), ("E", "L"), ("F", "M"), ("G", "N")):
             c = er[f"{destino}{r}"]
             c.value = "=" + sumifs("Detalle_mensual_OT", origen, fin_dm, [("G", f"$B{r}"), ("D", '"Sí"')])
             c.font, c.number_format = F_LINK, NUM
-        er[f"F{r}"] = f"=C{r}-D{r}-E{r}-J{r}"
-        er[f"H{r}"] = f"=F{r}-G{r}"
+        er[f"H{r}"] = f"=C{r}-SUM(D{r}:G{r})"
         er[f"I{r}"] = f"=IFERROR(H{r}/C{r},0)"
-        er[f"F{r}"].number_format = er[f"H{r}"].number_format = NUM
+        er[f"H{r}"].number_format = NUM
         er[f"I{r}"].number_format = PCT
         r += 1
     fin_er = r - 1
     er.cell(r, 1, "TOTAL").font = F_BOLD
-    for col in "CDEFGHJ":
+    for col in "CDEFGH":
         c = er[f"{col}{r}"]
         c.value = f"=SUM({col}5:{col}{fin_er})"
         c.font, c.fill, c.number_format = F_BOLD, FILL_TOT, NUM
@@ -294,8 +295,8 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     ev = wb.create_sheet("Evolucion_mensual")
     _titulo(ev, f"EVOLUCION MENSUAL — {payload['titulo']}", "SUMIFS por año y mes sobre Detalle_mensual_OT.")
     _cabecera(ev, 4, ["Año", "Mes", "Mes (texto)", "Unidades", "Ventas netas", "CMD", "Costo produccion", "Costo soporte",
-                      "Costo total", "Margen bruto", "Margen bruto", "Margen bruto %", "Costo unitario medio"],
-              [7, 6, 15, 12, 15, 14, 15, 14, 15, 14, 15, 12, 12])
+                      "Costo total", "Margen bruto", "Margen bruto %", "Costo unitario medio"],
+              [7, 6, 15, 12, 15, 14, 15, 14, 15, 15, 12, 12])
     r = 5
     for mes in payload["meses_con_datos"]:
         ev.cell(r, 1, mes[0]).font = F_NOR
@@ -305,22 +306,21 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
             c = ev[f"{destino}{r}"]
             c.value = "=" + sumifs("Detalle_mensual_OT", origen, fin_dm, [("A", f"$A{r}"), ("B", f"$B{r}")])
             c.font, c.number_format = F_LINK, CANT if destino == "D" else NUM
-        ev[f"J{r}"] = f"=E{r}-F{r}-G{r}"
-        ev[f"K{r}"] = f"=J{r}-H{r}"
-        ev[f"L{r}"] = f"=IFERROR(K{r}/E{r},0)"
-        ev[f"M{r}"] = f"=IFERROR(I{r}/D{r},0)"
-        for col, fmt in (("J", NUM), ("K", NUM), ("L", PCT), ("M", CU)):
+        ev[f"J{r}"] = f"=E{r}-I{r}"
+        ev[f"K{r}"] = f"=IFERROR(J{r}/E{r},0)"
+        ev[f"L{r}"] = f"=IFERROR(I{r}/D{r},0)"
+        for col, fmt in (("J", NUM), ("K", PCT), ("L", CU)):
             ev[f"{col}{r}"].number_format = fmt
         r += 1
     fin_ev = r - 1
     ev.cell(r, 3, "TOTAL").font = F_BOLD
-    for col in "DEFGHIJK":
+    for col in "DEFGHIJ":
         c = ev[f"{col}{r}"]
         c.value = f"=SUM({col}5:{col}{fin_ev})"
         c.font, c.fill, c.number_format = F_BOLD, FILL_TOT, CANT if col == "D" else NUM
-    ev[f"L{r}"] = f"=IFERROR(K{r}/E{r},0)"
-    ev[f"M{r}"] = f"=IFERROR(I{r}/D{r},0)"
-    for col, fmt in (("L", PCT), ("M", CU)):
+    ev[f"K{r}"] = f"=IFERROR(J{r}/E{r},0)"
+    ev[f"L{r}"] = f"=IFERROR(I{r}/D{r},0)"
+    for col, fmt in (("K", PCT), ("L", CU)):
         ev[f"{col}{r}"].font, ev[f"{col}{r}"].fill, ev[f"{col}{r}"].number_format = F_BOLD, FILL_TOT, fmt
     _grafico_evolucion(ev, fin_ev)
 
@@ -328,10 +328,10 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     if comparativo:
         cp = wb.create_sheet("Comparativo")
         _titulo(cp, f"COMPARATIVO {tipo_comp.upper()} {anio_comp}",
-                "SUMIFS por año y rango de meses sobre Detalle_mensual_OT (todos los meses procesados del año).")
+                "SUMIFS por año y rango de meses sobre Detalle_mensual_OT con los meses disponibles para este comparativo.")
         _cabecera(cp, 4, ["Subperiodo", "Año", "Mes inicial", "Mes final", "Meses con datos", "Unidades", "Ventas netas",
-                          "Costo total", "Margen bruto", "Margen bruto", "Margen bruto %", "Estado"],
-                  [40, 7, 9, 9, 10, 12, 16, 16, 15, 16, 12, 11])
+                          "Costo total", "Margen bruto", "Margen bruto %", "Estado"],
+                  [40, 7, 9, 9, 10, 12, 16, 16, 16, 12, 11])
         r = 5
         for b in comparativo:
             ini, fin = b["_meses"][0][1], b["_meses"][-1][1]
@@ -342,11 +342,10 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
                 c = cp[f"{destino}{r}"]
                 c.value = "=" + sumifs("Detalle_mensual_OT", origen, fin_dm, crit)
                 c.font, c.number_format = F_LINK, CANT if destino == "F" else NUM
-            cp[f"I{r}"] = "=" + sumifs("Detalle_mensual_OT", "R", fin_dm, crit)
-            cp[f"J{r}"] = "=" + sumifs("Detalle_mensual_OT", "S", fin_dm, crit)
-            cp[f"K{r}"] = f"=IFERROR(J{r}/G{r},0)"
-            cp[f"L{r}"] = b["estado"]
-            for col, fmt in (("I", NUM), ("J", NUM), ("K", PCT)):
+            cp[f"I{r}"] = f"=G{r}-H{r}"
+            cp[f"J{r}"] = f"=IFERROR(I{r}/G{r},0)"
+            cp[f"K{r}"] = b["estado"]
+            for col, fmt in (("I", NUM), ("J", PCT)):
                 cp[f"{col}{r}"].number_format = fmt
             r += 1
         _grafico_comparativo(cp, r - 1)
@@ -382,14 +381,14 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
         kx["A5"] = "Los meses procesados no traen hoja Compras."
 
     # ---------------------------------------------------------------- Resumen
-    _titulo(resumen, "ANALISIS POR PERIODOS — COSTEO ABC POR ORDENES DE TRABAJO (FRENOSA)", sub)
+    _titulo(resumen, "ANÁLISIS POR PERIODOS — COSTEO ABC POR OBJETOS DE COSTO", sub)
     filas = [
         ("Unidades producidas", f"='Hoja_costos'!D{tot_hc}", CANT),
         ("Ventas netas (S/)", f"='Estado_resultados'!C{tot_er}", NUM),
         ("Costo total OT (S/)", f"='Hoja_costos'!K{tot_hc}", NUM),
         ("Costo unitario medio (S/)", f"=IFERROR(B6/B4,0)", CU),
         ("Costo unitario promedio de las OT (S/)", f"=IFERROR(AVERAGE('Hoja_costos'!L5:L{fin_hc}),0)", CU),
-        ("Margen bruto (S/)", f"='Estado_resultados'!F{tot_er}", NUM),
+        ("Procesos de soporte (S/)", f"='Estado_resultados'!F{tot_er}", NUM),
         ("Margen bruto (S/)", f"='Estado_resultados'!H{tot_er}", NUM),
         ("Margen bruto % global", f"=IFERROR(B10/B5,0)", PCT),
         ("Rentabilidad promedio de las OT", f"=IFERROR(AVERAGE('Estado_resultados'!I5:I{fin_er}),0)", PCT),
@@ -422,10 +421,6 @@ def generar_reporte_periodos(db_path: str | Path, meses: list[tuple[int, int]], 
     for i, texto in enumerate(notas, start=fila):
         resumen.cell(i, 1, texto).font = F_BOLD if texto == "Notas:" else F_NOR
 
-    er.column_dimensions['F'].hidden = True
-    er['F4'] = 'Subtotal antes de soporte (interno)'
-    dm.column_dimensions['R'].hidden = True
-    dm['R4'] = 'Subtotal antes de soporte (interno)'
     for ws in wb.worksheets:
         ws.sheet_view.showGridLines = ws.title.startswith("Detalle") or ws.title == "Resumen"
     output_dir = Path(output_dir)
@@ -450,7 +445,7 @@ def _grafico_evolucion(ws, fin: int) -> None:
     barras = BarChart()
     barras.title = "Ventas, costo total y margen bruto por mes"
     barras.y_axis.title = "Soles"
-    for col in (5, 9, 11):
+    for col in (5, 9, 10):
         barras.add_data(Reference(ws, min_col=col, min_row=4, max_row=fin), titles_from_data=True)
     barras.set_categories(Reference(ws, min_col=3, min_row=5, max_row=fin))
     _ajustar_grafico(barras)
@@ -458,7 +453,7 @@ def _grafico_evolucion(ws, fin: int) -> None:
     ws.add_chart(barras, f"B{fin + 4}")
     linea = LineChart()
     linea.title = "Margen bruto % por mes"
-    linea.add_data(Reference(ws, min_col=12, min_row=4, max_row=fin), titles_from_data=True)
+    linea.add_data(Reference(ws, min_col=11, min_row=4, max_row=fin), titles_from_data=True)
     linea.set_categories(Reference(ws, min_col=3, min_row=5, max_row=fin))
     linea.y_axis.number_format = "0%"
     _ajustar_grafico(linea)
@@ -471,7 +466,7 @@ def _grafico_comparativo(ws, fin: int) -> None:
 
     graf = BarChart()
     graf.title = "Ventas, costo total y margen bruto por subperiodo"
-    for col in (7, 8, 10):
+    for col in (7, 8, 9):
         graf.add_data(Reference(ws, min_col=col, min_row=4, max_row=fin), titles_from_data=True)
     graf.set_categories(Reference(ws, min_col=1, min_row=5, max_row=fin))
     _ajustar_grafico(graf)
