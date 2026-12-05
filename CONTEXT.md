@@ -1,3 +1,18 @@
+# NexoCost · Contexto académico y operativo
+
+NexoCost es la aplicación de costeo ABC del proyecto. Frenosa es el caso de
+referencia del Modelo 1 compatible. La aplicación también permite preparar y
+calcular modelos configurables con otras empresas y objetos de costo.
+
+## Versión 3
+
+- **Simular periodos futuros** guarda escenarios manuales, históricos e híbridos por cuenta y base de datos. El motor ABC realiza los cálculos y NexoBot puede explicar los resultados de la simulación.
+- **Historial de importaciones** permite recuperar los maestros y plantillas guardados. La lista activa se inicia vacía al volver a entrar.
+- **Reportes** solicita una carpeta de destino. El comparativo usa los meses cargados y el reporte muestra un margen bruto que incorpora fabricación, soporte y servicios directos.
+- Los doce meses de referencia de Frenosa siguen siendo la base para verificar el motor compatible. El [README](README.md) describe el flujo actual y la [guía de NexoBot](docs/NEXOBOT.md) detalla los modelos y las simulaciones.
+
+## Antecedentes
+
 Recuperacion funcional del 3 de diciembre de 2026: las plantillas Nexi ofrecen Ver calculos, matrices, simulacion de entradas, recalculo, restablecimiento, comparacion, propuestas editables e informe de pruebas. Los cambios se guardan separados por importacion y no alteran el Excel fuente. NexoBot consulta resultados, formulas, propuestas, entradas, supuestos y cambios del analisis activo. Mantener la compatibilidad de los doce meses de Frenosa.
 
 Actualizacion de configuracion IA (2 de diciembre de 2026): presupuesto de referencia sin bloqueo, aviso al 80 % y gasto mensual estimado visible. La clave se configura fuera de la interfaz con `python -m app.nexobot.configure_key` y permanece en Credenciales de Windows. No se reduce capacidad por gasto ni se presenta el contador local como factura sincronizada de OpenAI.
@@ -29,7 +44,9 @@ Actualizacion funcional del 1 de diciembre de 2026 (prevalece sobre las referenc
 - Los nombres propuestos de inductores estan identificados; los porcentajes y costos originales se conservan. Los identificadores y metadatos tecnicos permanecen para trazabilidad y se ocultan de la vista principal.
 - El agente y la compilacion del ejecutable se revisaran al finalizar la definicion del sistema.
 
-# CONTEXT.md — Contexto académico y operativo del proyecto
+## Requisitos académicos originales
+
+Las secciones siguientes conservan el planteamiento inicial de la monografía y la terminología que usaba el proyecto en esa etapa.
 
 ## 1. Objetivo del proyecto
 

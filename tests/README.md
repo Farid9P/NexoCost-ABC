@@ -1,42 +1,39 @@
-# Pruebas funcionales
+# Pruebas de NexoCost
 
-Recuperacion de funciones clasicas en Nexi y contexto de NexoBot:
+Ejecuta los comandos desde la raíz del proyecto, con las dependencias de [requirements.txt](../requirements.txt) instaladas.
 
-```text
-python -B -m unittest tests.test_nexi_recovered tests.test_nexi_classic tests.test_redisenio_objetos tests.test_correcciones_costeo tests.test_integridad_entradas -v
+## Suite local
+
+```powershell
+python -B -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Comprueba edicion, recalculo, copia de entradas, restauracion, aislamiento, matrices,
-detalles, propuesta editable, informe reproducible y contexto de consultas con cambios.
+La revisión previa a la publicación de v3 completó **124 pruebas**. La suite usa archivos y bases temporales. Incluye la referencia de los doce meses de Frenosa en [referencia_2010.json](fixtures/referencia_2010.json).
 
-Las pruebas ejecutables viven en `app/tests_runner.py`.
+## Flujos que conviene verificar por separado
 
-Comando:
+| Flujo | Qué cubre |
+| --- | --- |
+| Periodos futuros | Frecuencias, escenarios, costo unitario ponderado, kardex de un mes más corto, saldos decimales e inventario de productos terminados. |
+| Interfaz y sesión | Cierre y reapertura, recuperación desde el historial, navegación, edición, recálculo y carpeta de reportes. |
+| Modelos e importación | Aislamiento de cuentas, maestros y plantillas Nexi, inductores, valores pendientes, precisión y trazabilidad. |
+| Exportaciones | Excel y Word, conciliación del kardex, margen bruto y resultados por periodo. |
+| NexoBot y dictado | Contexto del periodo activo y de la simulación, filtros, transcripción editable y respuestas simuladas de la API. |
 
-```bash
-python -m app.tests_runner
+```powershell
+python -B -m unittest discover -s tests -p "test_future_periods.py" -v
+python -B -m unittest discover -s tests -p "test_regresiones_interfaz.py" -v
+python -B -m unittest discover -s tests -p "test_nexobot_dictation.py" -v
 ```
 
-Regresiones de kardex, CSD, detalles de simulacion, periodos, etiquetas de OT y pruebas aisladas:
+## Prueba de un Excel maestro
 
-```bash
-python -B -m unittest discover -s tests -p 'test_*.py' -v
+```powershell
+python -B -m app.tests_runner --excel data/frenosa_datos_entrada_abc.xlsx
 ```
 
+Este comando genera un informe de pruebas en una carpeta con fecha. Desde la aplicación, **Ejecutar informe de pruebas** permite elegir el destino. El motor usa una base temporal por archivo de entrada.
 
-Pruebas del Agente IA de Finanzas y Contabilidad (interpretación, solo lectura, kardex y propuestas):
+## Evaluación con conexión a OpenAI
 
-```bash
-python -m unittest tests.test_agente_ia -v
-```
-
-La seleccion de modelos debe ofrecer unicamente MODELO_1. Las pruebas funcionales comprueban su disponibilidad. Las regresiones de interfaz cubren navegacion, detalles, edicion, recalculo y restablecimiento; la integridad de entradas verifica precios numericos, matrices y exportaciones. La comparacion de los doce meses usa tests/fixtures/referencia_2010.json.
-
-## NexoBot
-
-`python -B -m unittest tests.test_nexobot -v` verifica cuentas aisladas, motor configurable, plantillas, inventarios, presupuestos, respuestas de API simuladas y simulaciones desde la interfaz. La evaluacion real de los cuatro casos requiere una clave configurada y se ejecuta con `python -B -m app.nexobot.evaluate`. Ver `docs/NEXOBOT.md`.
-
-Tambien verifica procedencia de celdas, bloqueo de fuentes alternativas, historial
-aislado, versiones sin sobrescritura, escenarios independientes, contexto consolidado
-del motor compatible y navegacion de la interfaz. El 2 de diciembre de 2026 pasaron
-80 pruebas de la bateria completa y, despues del ajuste visual, las 16 de NexoBot.
+Las pruebas locales simulan las respuestas de la API. Para evaluar la interpretación de las fuentes de Luzy, PLUXTEC, Emmanuel y ROMASA con OpenAI, se necesita una clave configurada. Consulta las [instrucciones de evaluación](../docs/NEXOBOT.md#verificacion).

@@ -1,13 +1,14 @@
-# NexoBot: uso y arquitectura
+# Guía de NexoBot en NexoCost
 
 El módulo clásico **Preguntas Frecuentes** contiene el catálogo de consultas.
 En el chat, **Enter** envía y **Shift + Enter** inserta una línea. Para dictar,
-pulse **🎙 Dictar**, hable y pulse **Detener**. El audio se envía a OpenAI para
-transcribirlo en español. La transcripción queda en el cuadro editable y se envía
+pulse **🎙 Dictar**. Cuando aparezca «Escuchando… Pulsa Detener para transcribir»,
+hable y pulse **Detener**. OpenAI transcribe el audio en español. El texto queda
+en el cuadro editable y se envía
 como pregunta cuando pulse **Enviar**. El dictado requiere micrófono, conexión y
 la clave configurada de NexoBot. Su costo estimado se suma al consumo local.
 
-## Funciones clásicas en plantillas Nexi (3 de diciembre de 2026)
+## Funciones de las plantillas Nexi
 
 Las plantillas importadas conservan Ver cálculos, matrices por destino, totales por
 objeto, propuestas editables e informe de pruebas. Los valores numéricos de Recursos,
@@ -43,7 +44,7 @@ por la aplicación y señala información ausente; no garantiza contestar sin er
 ## Iniciar
 
 Instale las dependencias de `requirements.txt` y ejecute `python -m app.main`.
-La nueva dependencia `tkinterdnd2` permite arrastrar archivos. Si no esta instalada,
+La dependencia `tkinterdnd2` permite arrastrar archivos. Si no esta instalada,
 el boton Adjuntar Excel sigue disponible.
 
 Registre nombre de usuario, contraseña de al menos ocho caracteres, empresa y tipo.
@@ -265,12 +266,12 @@ python -B -m unittest discover -s tests -p "test_*.py" -q
 Cubren cuentas, aislamiento, grafos, bases invalidas, presupuesto, respuestas API
 simuladas, plantillas, inventarios, simulaciones, versiones y conservacion de los
 resultados de Frenosa. Una plantilla generada se abrio en Microsoft Excel sin reparacion.
-La bateria completa obtuvo 80 pruebas satisfactorias el 2 de diciembre de 2026.
-Se verificaron visualmente el dashboard, el panel lateral, la navegacion y la ventana
-de detalle en una cuenta de prueba independiente. Las pruebas de fuentes tambien
-comprueban que una cifra propuesta por IA no sustituya el valor real de la celda.
-Despues del ajuste visual final se repitieron las 16 pruebas de NexoBot, incluidas
-la proporcion de los paneles y la conservacion del modulo seleccionado al simular.
+La revisión de v3 pasó 124 pruebas. Incluyó el cierre de sesión, la recuperación de
+importaciones, la selección del destino de los reportes y las proyecciones con
+distintas frecuencias. Se verificó en Microsoft Excel un reporte de análisis cuyo
+margen coincidió con el cálculo ABC, incluidos los servicios directos.
+Las pruebas de fuentes comprueban que la aplicación conserve los valores de las
+celdas verificadas. Consulta la [guía de pruebas](../tests/README.md).
 
 La evaluacion real de interpretacion con Luzy, PLUXTEC, Emmanuel y ROMASA requiere
 configurar una clave. No se debe confundir la inspeccion local de esos cuatro archivos
